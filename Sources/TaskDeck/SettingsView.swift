@@ -149,6 +149,7 @@ private struct GeneralSettings: View {
                     }
                 }
             }
+            UpdateSection()
         }
         .formStyle(.grouped)
         .frame(width: 560)
@@ -506,5 +507,54 @@ private struct AISettings: View {
         .onChange(of: store.claudeModel) { store.save() }
         .onChange(of: store.aiInstructions) { store.save() }
         .onChange(of: store.autoLogComment) { store.save() }
+    }
+}
+
+/// Updates from GitHub Releases: this Mac's own choices, the version, and where a check stands.
+private struct UpdateSection: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage("updateCheck") private var check = true
+    @AppStorage("updateInstall") private var install = false
+
+    var body: some View {
+        Section("Updates") {
+            LabeledContent("Version", value: AppVersion.label)
+            Toggle("Check for updates automatically", isOn: $check)
+            Toggle("Install updates without asking", isOn: $install)
+                .disabled(!check)
+            HStack {
+                status
+                Spacer()
+                if case .ready = store.update {
+                    Button("Install and Restart") { store.installUpdate() }
+                } else {
+                    Button("Check Now") { Task { await store.checkForUpdate(userAsked: true) } }
+                        .disabled(busy)
+                }
+            }
+            Text(AppVersion.isLocal
+                 ? "This copy was built on this Mac, so it checks only when you ask. Updates come from the repository's GitHub Releases."
+                 : "Every six hours this Mac asks GitHub for the latest release. A newer one is downloaded and checked: it must be signed with the same certificate as this copy. Without asking, it installs only while no timer runs on this Mac, and TaskDeck restarts. These settings are for this Mac only.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var busy: Bool {
+        switch store.update {
+        case .checking, .downloading, .installing: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch store.update {
+        case .idle: Text("Not checked yet").foregroundStyle(.secondary)
+        case .checking: Text("Checking…").foregroundStyle(.secondary)
+        case .upToDate(let date): Text("Up to date, checked \(date.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
+        case .downloading(let info): Text("Downloading \(info.version)…").foregroundStyle(.secondary)
+        case .ready(let info): Text("\(info.version) is ready to install")
+        case .installing: Text("Installing…").foregroundStyle(.secondary)
+        case .failed(let message): Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
     }
 }

@@ -943,6 +943,9 @@ struct AppCommands: Commands {
     @FocusedValue(\.board) private var board
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { Task { await store.checkForUpdate(userAsked: true) } }
+        }
         // The app has one window, so "New" means a task.
         CommandGroup(replacing: .newItem) {
             Button("New Task") { board?.newTask() }

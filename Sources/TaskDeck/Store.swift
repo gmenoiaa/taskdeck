@@ -208,6 +208,10 @@ final class AppStore {
     @ObservationIgnored var hostSeen: [String: Date] = [:]
     /// This Mac's sessions as last published to the others; saved, so a restart does not republish.
     @ObservationIgnored var publishedHost: HostState?
+    /// Where an update stands (`Updater.swift`), and the checked app waiting to be installed.
+    var update: UpdateState = .idle
+    @ObservationIgnored var updateStaged: URL?
+    @ObservationIgnored var updateLoop: Task<Void, Never>?
     /// Why this Mac is not answering other Macs; nil while it listens.
     var syncServerProblem: String?
     var syncListening: String?
@@ -243,6 +247,7 @@ final class AppStore {
         }
         // After launch: listening and the first sync must not hold up the window.
         Task { @MainActor [weak self] in self?.applySyncSettings() }
+        startUpdateChecks()
         // Said outright: whether `didSet` runs for values set during init is easy to get wrong.
         Notifier.sound = notify.sound
         Notifier.channelSettings = notify.channels
