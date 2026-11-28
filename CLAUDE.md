@@ -98,6 +98,16 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   (`NotificationSettings.channels`). A new service is one type in `Notifier.channels`; its keys go
   in the Keychain, and its settings text says what leaves the Mac. Buttons (Snooze, Start Timer)
   exist only on the Mac banner.
+- With sync on, notices about shared data (reminders, standups, assigned issues, unlogged time,
+  pull request news and the status polling behind it) come from one Mac only, `leadMac`
+  (`Hosts.swift`): the Mac the user sat down at most recently (`HostState.presentSince`), else the
+  chosen `backgroundHost`, else the lowest id; a Mac not heard from in 10 minutes does not count.
+  Gate any new shared notice on `isLead`; notices about this Mac's own timers or sessions stay local.
+  What was said stays said across merges (`TaskItem.keepingSaidMarks`: reminder `firedAt`, pull
+  request `announced` and `feedbackSeenAt`), so mark a new kind of sent notice there too.
+- Sync stamps are saved as seconds with their fraction (`SyncMeta`, schema 2): whole-second dates
+  made two edits in the same second look like a tie. A tie picks the larger record bytes, so both
+  Macs agree.
 - macOS 26 Liquid Glass (`GlassEffectContainer`, `.buttonStyle(.glass)`, `.glassEffect`,
   `ToolbarSpacer`) is always behind `if #available(macOS 26, *)` with a pre-26 fallback. Shared
   helpers live in `Glass.swift`.

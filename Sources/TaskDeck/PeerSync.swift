@@ -96,6 +96,7 @@ extension AppStore {
                                           document: currentDocument())
                 let reply = try await PeerClient.send(message, to: peer, secret: secret)
                 try check(reply)
+                hostSeen[reply.machine] = Date()
                 if let theirs = reply.document { try mergeIn(theirs) }
                 status.name = reply.name
                 status.schema = reply.schema
@@ -134,6 +135,7 @@ extension AppStore {
         guard saveBlocked == nil else { reply.error = "\(machineName) is not saving its data."; return reply }
         do {
             try check(message)
+            hostSeen[message.machine] = Date()
             if let theirs = message.document {
                 reply.document = try mergeIn(theirs)
                 syncedRecords = savedRecords
@@ -157,6 +159,9 @@ extension AppStore {
         applyingSync = true
         defer { applyingSync = false }
         adopt(result)
+        // What this Mac changed while putting the merge in place (sent marks it kept, its own
+        // host record) is its own edit: stamped now, so it goes back to the other Mac.
+        savedRecords = merged.records
         save()
         return makeSnapshot().document()
     }

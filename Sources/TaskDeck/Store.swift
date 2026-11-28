@@ -188,6 +188,7 @@ final class AppStore {
         /// What each Mac publishes about its sessions, by `Machine.id`, this Mac's own included.
         var hosts: [String: HostState]?
         var queueHost: String?
+        var backgroundHost: String?
     }
 
     /// Stamps of the synced records, and the records as last saved, to see what a save changes.
@@ -201,6 +202,10 @@ final class AppStore {
     var hosts: [String: HostState] = [:]
     /// The Mac queued tasks run on; nil for the Mac they were queued on. Synced.
     var queueHost: String?
+    /// The Mac that sends shared notices while the user is at none; nil to let the Macs agree on one. Synced.
+    var backgroundHost: String?
+    /// When each other Mac was last heard from, by `Machine.id`. Not saved.
+    @ObservationIgnored var hostSeen: [String: Date] = [:]
     /// This Mac's sessions as last published to the others; saved, so a restart does not republish.
     @ObservationIgnored var publishedHost: HostState?
     /// Why this Mac is not answering other Macs; nil while it listens.
@@ -263,7 +268,9 @@ final class AppStore {
         // Keep the trackers' own statuses fresh: at launch and every 15 minutes.
         statusLoop = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refreshRemoteStatuses()
+                // The trackers' statuses are saved on the tasks and sync: one Mac asks. Each Mac
+                // asks for its own list of assigned tickets, which does not sync.
+                if self?.isLead == true { await self?.refreshRemoteStatuses() }
                 await self?.refreshAssigned()
                 try? await Task.sleep(for: .seconds(15 * 60))
             }
@@ -279,8 +286,9 @@ final class AppStore {
                 if NSApplication.shared.isActive || (self?.watchesSessionsInBackground == true && round % 3 == 0) {
                     await self?.refreshSessionStatuses()
                     // After Orca, which may have just reported a new one; and also when Orca is
-                    // closed, since the pull requests are saved with their tasks.
-                    await self?.refreshPullRequestStatuses()
+                    // closed, since the pull requests are saved with their tasks. One Mac asks
+                    // GitHub and announces; the answers sync to the others.
+                    if self?.isLead == true { await self?.refreshPullRequestStatuses() }
                     self?.noticeSessionChanges()
                     await self?.runAgentQueue()
                 }
@@ -354,6 +362,9 @@ final class AppStore {
     private func left(_ reason: String) {
         awayReasons.insert(reason)
         activeSince = nil
+        // Before the Mac sleeps, if it can: the other Macs should take over the notices now.
+        publishHostState()
+        if syncEnabled { Task { await syncNow() } }
         // The first sign counts: the display goes dark some time before the Mac sleeps.
         guard awaySince == nil, tasks.contains(where: \.isRunning) else { return }
         awaySince = Date()
@@ -489,6 +500,7 @@ final class AppStore {
         syncPeers = snap.syncPeers ?? []
         hosts = (snap.hosts ?? [:]).filter { $0.key != Machine.id }
         queueHost = snap.queueHost
+        backgroundHost = snap.backgroundHost
         publishedHost = snap.hosts?[Machine.id]
     }
 
@@ -550,6 +562,7 @@ final class AppStore {
         allHosts[Machine.id] = publishedHost
         snap.hosts = allHosts.isEmpty ? nil : allHosts
         snap.queueHost = queueHost
+        snap.backgroundHost = backgroundHost
         snap.schema = SyncSchema.current
         snap.sync = syncMeta
         return snap

@@ -51,10 +51,13 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertNil(merged.meta.deleted["a"])
     }
 
-    func testTieKeepsMineAndMergingWithItselfChangesNothing() throws {
-        let mine = doc(["a": ("mine", 5)], deleted: ["gone": 2])
-        let theirs = doc(["a": ("theirs", 5)])
-        XCTAssertEqual(try SyncMerge.merge(mine, theirs, now: at(10)).records["a"], data("mine"))
+    func testATieGivesTheSameAnswerOnBothSidesAndMergingWithItselfChangesNothing() throws {
+        let mine = doc(["a": ("aaa", 5)], deleted: ["gone": 2])
+        let theirs = doc(["a": ("zzz", 5)])
+        let here = try SyncMerge.merge(mine, theirs, now: at(10)).records["a"]
+        let there = try SyncMerge.merge(theirs, mine, now: at(10)).records["a"]
+        XCTAssertEqual(here, there)
+        XCTAssertEqual(here, data("zzz"))
         XCTAssertEqual(try SyncMerge.merge(mine, mine, now: at(10)), mine)
     }
 
@@ -175,5 +178,16 @@ final class DataFileGuardTests: XCTestCase {
         let (snapshot, blocked) = AppStore.read(nil, decoder: decoder)
         XCTAssertNil(snapshot)
         XCTAssertNil(blocked)
+    }
+}
+
+final class SyncMetaEncodingTests: XCTestCase {
+    func testStampsKeepTheirFractionAndOldFilesStillLoad() throws {
+        let precise = Date(timeIntervalSince1970: 1_800_000_000.25)
+        let meta = SyncMeta(modified: ["a": precise])
+        let data = try AppStore.Snapshot.recordEncoder.encode(meta)
+        XCTAssertEqual(try AppStore.Snapshot.recordDecoder.decode(SyncMeta.self, from: data).modified["a"], precise)
+        let old = Data(#"{"modified":{"a":"2027-01-15T08:00:00Z"},"deleted":{}}"#.utf8)
+        XCTAssertNotNil(try AppStore.Snapshot.recordDecoder.decode(SyncMeta.self, from: old).modified["a"])
     }
 }

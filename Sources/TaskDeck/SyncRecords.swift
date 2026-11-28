@@ -14,6 +14,8 @@ struct SyncedSettings: Codable, Equatable {
     var sessionAgent: String?
     /// The Mac queued tasks run on; nil for the Mac they were queued on.
     var queueHost: String?
+    /// The Mac that sends shared notices while the user is at none.
+    var backgroundHost: String?
 }
 
 extension Project {
@@ -61,6 +63,31 @@ extension TaskItem {
 
     /// As for spaces: a task new to this Mac starts with no agent sessions here, whatever the
     /// other copy says. A session names a worktree that this Mac opens in a terminal.
+    /// What was already told stays told, whichever copy of the task won: a reminder sent here,
+    /// pull request news announced here. Otherwise a newer edit from another Mac, made before it
+    /// heard about the notice, would bring the reminder or the news back to be sent again.
+    func keepingSaidMarks(of local: TaskItem?) -> TaskItem {
+        guard let local else { return self }
+        var copy = self
+        let fired = Dictionary((local.reminders ?? []).compactMap { r in r.firedAt.map { (r.id, $0) } },
+                               uniquingKeysWith: { first, _ in first })
+        if var reminders = copy.reminders {
+            for i in reminders.indices where reminders[i].firedAt == nil { reminders[i].firedAt = fired[reminders[i].id] }
+            copy.reminders = reminders
+        }
+        let localPRs = Dictionary((local.pullRequests ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if var prs = copy.pullRequests {
+            for i in prs.indices {
+                guard let mine = localPRs[prs[i].id] else { continue }
+                if let seen = mine.feedbackSeenAt, seen > (prs[i].feedbackSeenAt ?? .distantPast) { prs[i].feedbackSeenAt = seen }
+                let said = Set(prs[i].announced ?? []).union(mine.announced ?? [])
+                prs[i].announced = said.isEmpty ? nil : said.sorted()
+            }
+            copy.pullRequests = prs
+        }
+        return copy
+    }
+
     func keepingMachineFields(of local: TaskItem?) -> TaskItem {
         guard let local else { return synced }
         var copy = self
@@ -89,7 +116,7 @@ extension AppStore.Snapshot {
         SyncedSettings(singleTimer: singleTimer, claudeModel: claudeModel, aiInstructions: aiInstructions,
                        autoLogComment: autoLogComment, notify: notify, codeReviewPrompt: codeReviewPrompt,
                        clearedWaiting: clearedWaiting, ignoredAssigned: ignoredAssigned, sessionAgent: sessionAgent,
-                       queueHost: queueHost)
+                       queueHost: queueHost, backgroundHost: backgroundHost)
     }
 
     /// Every record that follows the user, by key: "task:<id>", "space:<id>", "goal:<id>",
@@ -124,7 +151,9 @@ extension AppStore.Snapshot {
         }
 
         let localTasks = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let mergedTasks = try values("task:", as: TaskItem.self).map { $0.1.keepingMachineFields(of: localTasks[$0.1.id]) }
+        let mergedTasks = try values("task:", as: TaskItem.self).map {
+            $0.1.keepingMachineFields(of: localTasks[$0.1.id]).keepingSaidMarks(of: localTasks[$0.1.id])
+        }
         out.tasks = Self.ordered(mergedTasks, like: tasks.map(\.id), newBy: { $0.createdAt < $1.createdAt })
 
         let localSpaces = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -160,6 +189,7 @@ extension AppStore.Snapshot {
             out.ignoredAssigned = s.ignoredAssigned
             out.sessionAgent = s.sessionAgent
             out.queueHost = s.queueHost
+            out.backgroundHost = s.backgroundHost
         }
         out.schema = merged.schema
         out.sync = merged.meta
