@@ -32,6 +32,17 @@ struct SyncSettings: View {
                 Text("Tasks, spaces, goals, standup notes, columns and the settings that follow you are kept the same on every Mac. Each Mac keeps its own repositories, Claude homes, GitHub accounts, agent sessions and window layout. Keys and tokens never leave the Keychain. Both Macs must be awake with TaskDeck open; changes made while apart sync when they meet again.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if store.syncEnabled, store.knownHosts.count > 1 {
+                Section("Notifications") {
+                    Picker("When I am at no Mac, notify from", selection: Binding(
+                        get: { store.backgroundHost ?? "" }, set: { store.backgroundHost = $0.isEmpty ? nil : $0; store.save() })) {
+                        Text("Any Mac that is on").tag("")
+                        ForEach(store.knownHosts, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                    Text("Right now \(store.hostName(store.leadMac)) sends reminders, assigned tickets, the standup, unlogged time and pull request news, and asks GitHub and the trackers. That is the Mac you are at, or the one above while you are at none. A Mac not heard from for ten minutes is passed over. Agent sessions are told by the Mac that runs them, and a timer running long by the Mac it runs on.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section("Pairing secret") {
                 SecureField("Secret", text: $secret, prompt: Text("The same on every Mac"))
                     .onChange(of: secret) { _, value in

@@ -115,8 +115,10 @@ extension AppStore {
 
     /// Sends the reminders that came due. Called every few seconds; each is sent once.
     func noticeReminders() {
-        // Asleep or locked, a banner would go unseen: it is held until the user is back.
-        guard !isAway else { return }
+        // One Mac sends them; another one would mark them sent without telling anyone. Asleep or
+        // locked, a banner would go unseen: it is held until the user is back, unless this Mac
+        // leads while the user is at no Mac, when it goes to the phone.
+        guard isLead, !isAway || leadsInTheirAbsence else { return }
         let now = Date()
         var sent = false
         // Archived tasks keep their reminders but say nothing while off the board.

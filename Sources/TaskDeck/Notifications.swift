@@ -284,8 +284,9 @@ extension AppStore {
     /// has been running for hours. Called every few seconds; each sends at most once per occasion.
     /// A reminder shortly before each space's standup, once a day.
     func noticeStandups() {
-        // Asleep or locked, a banner would arrive late or unseen; the menu bar still offers the update.
-        guard notify.standup, !isAway else { return }
+        // One Mac reminds. Asleep or locked, a banner would arrive late or unseen; the menu bar
+        // still offers the update. Leading while the user is at no Mac, it goes to the phone.
+        guard notify.standup, isLead, !isAway || leadsInTheirAbsence else { return }
         let now = Date()
         for space in standupSpaces {
             guard let meeting = space.standup?.reminderDue(now: now, lastReminded: standupRemindedAt[space.id]) else { continue }
@@ -306,7 +307,8 @@ extension AppStore {
         if notify.longTimer, awaySince == nil {
             let step = TimeInterval(max(1, notify.longTimerHours)) * 3600
             for task in tasks where task.isRunning {
-                for entry in task.entries where entry.end == nil {
+                // Only this Mac's timers: another Mac tells about the ones it runs.
+                for entry in task.entries where entry.end == nil && entry.isLocal {
                     let times = Int(entry.duration(now: now) / step)
                     guard times >= 1, times > (longTimerReminders[entry.id] ?? 0) else { continue }
                     longTimerReminders[entry.id] = times
@@ -315,7 +317,7 @@ extension AppStore {
                 }
             }
         }
-        if notify.unlogged, Calendar.current.component(.hour, from: now) >= notify.unloggedHour,
+        if notify.unlogged, isLead, Calendar.current.component(.hour, from: now) >= notify.unloggedHour,
            !(unloggedRemindedAt.map { Calendar.current.isDate($0, inSameDayAs: now) } ?? false) {
             let pending = pendingLogTasks
             let seconds = pending.reduce(0) { $0 + $1.unloggedSeconds }

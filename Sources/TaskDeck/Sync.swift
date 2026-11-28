@@ -4,7 +4,8 @@ import Foundation
 /// changes meaning: a build only merges copies of its own version, and never saves over a file
 /// written by a newer one (it would drop the fields it does not know).
 enum SyncSchema {
-    static let current = 1
+    // 2: sync stamps are written as seconds with their fraction (`SyncMeta`).
+    static let current = 2
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user
@@ -26,6 +27,35 @@ enum Machine {
 struct SyncMeta: Codable, Equatable {
     var modified: [String: Date] = [:]
     var deleted: [String: Date] = [:]
+
+    init(modified: [String: Date] = [:], deleted: [String: Date] = [:]) {
+        self.modified = modified
+        self.deleted = deleted
+    }
+
+    private enum CodingKeys: String, CodingKey { case modified, deleted }
+
+    // Written as seconds with their fraction, not as the file's ISO dates, which keep whole
+    // seconds only: a change a Mac makes while merging (sent marks it keeps) must come out newer
+    // than the edit it merged, even within the same second, or it would not travel back.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(modified.mapValues(\.timeIntervalSince1970), forKey: .modified)
+        try c.encode(deleted.mapValues(\.timeIntervalSince1970), forKey: .deleted)
+    }
+
+    /// Reads both forms: seconds as written now, and the ISO dates of files from before.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func dates(_ key: CodingKeys) throws -> [String: Date] {
+            if let seconds = try? c.decodeIfPresent([String: Double].self, forKey: key) {
+                return seconds.mapValues { Date(timeIntervalSince1970: $0) }
+            }
+            return try c.decodeIfPresent([String: Date].self, forKey: key) ?? [:]
+        }
+        modified = try dates(.modified)
+        deleted = try dates(.deleted)
+    }
 }
 
 /// The part of the data that follows the user between Macs, one record at a time. A record's
@@ -56,9 +86,10 @@ enum SyncMerge {
     }
 
     /// Record by record, the newest wins. A deletion wins over every change made before it, and a
-    /// change made after a deletion brings the record back. On a tie this copy's version stays,
-    /// so merging a copy with itself changes nothing. Deletions older than `keepDeletions` are
-    /// forgotten.
+    /// change made after a deletion brings the record back. Times are kept to the second, so two
+    /// Macs can stamp the same record in the same second: then the greater contents win, the same
+    /// answer on every Mac, or each would keep its own and they would never agree. Merging a copy
+    /// with itself changes nothing. Deletions older than `keepDeletions` are forgotten.
     static func merge(_ mine: SyncDocument, _ theirs: SyncDocument, now: Date = Date()) throws -> SyncDocument {
         guard mine.schema == theirs.schema else {
             throw Failure.otherSchema(mine: mine.schema, theirs: theirs.schema)
@@ -72,7 +103,13 @@ enum SyncMerge {
             for side in [mine, theirs] {
                 guard let value = side.records[key] else { continue }
                 let at = side.meta.modified[key] ?? .distantPast
-                if best == nil || at > best!.at { best = (value, at) }
+                if let current = best {
+                    if at > current.at || (at == current.at && current.value.lexicographicallyPrecedes(value)) {
+                        best = (value, at)
+                    }
+                } else {
+                    best = (value, at)
+                }
             }
             let deletedAt = [mine.meta.deleted[key], theirs.meta.deleted[key]].compactMap { $0 }.max()
             if let deletedAt, deletedAt >= (best?.at ?? .distantPast) {

@@ -39,11 +39,14 @@ extension AppStore {
     /// Called every few seconds: five quiet minutes, a locked screen or sleep end a sitting, and
     /// the next sign of life starts a new one.
     func trackPresence() {
+        let wasHere = activeSince != nil
         if isAway || Self.idleSeconds >= 300 {
             if activeSince != nil { activeSince = nil }
         } else if activeSince == nil {
             activeSince = Date()
         }
+        // The other Macs pick who notifies from where the user is: tell them at once.
+        if wasHere != (activeSince != nil) { publishHostState() }
         if let offer = backdateOffer, Date().timeIntervalSince(offer.made) > 90 { backdateOffer = nil }
     }
 

@@ -52,6 +52,32 @@ struct HostState: Codable, Equatable {
     var name: String
     /// By task id.
     var sessions: [String: [PublishedSession]] = [:]
+    /// Since when the user has been at this Mac; nil while they are away from it (locked, asleep,
+    /// idle). Only this, not why: presence stays the Mac's own business.
+    var presentSince: Date?
+}
+
+/// Which Mac sends the notices that belong to no one Mac (reminders, assigned tickets, standup,
+/// unlogged time, pull requests) and runs the checks that cost API calls. Every Mac works out the
+/// same answer from what it knows, so each event is told once.
+enum LeadMac {
+    /// A Mac not heard from for this long is left out: asleep, off or out of the tailnet.
+    static let stale: TimeInterval = 600
+
+    struct Candidate: Equatable {
+        var id: String
+        var presentSince: Date?
+    }
+
+    /// The Mac the user was at most recently, among those they are at; else the background Mac
+    /// they chose; else the lowest id, so every Mac picks the same one.
+    static func pick(_ candidates: [Candidate], background: String?) -> String? {
+        if let present = candidates.filter({ $0.presentSince != nil }).max(by: { ($0.presentSince!, $1.id) < ($1.presentSince!, $0.id) }) {
+            return present.id
+        }
+        if let background, candidates.contains(where: { $0.id == background }) { return background }
+        return candidates.map(\.id).min()
+    }
 }
 
 extension AppStore {
@@ -68,7 +94,7 @@ extension AppStore {
 
     /// This Mac's own sessions with their status, as the other Macs should see them.
     func currentHostState() -> HostState {
-        var state = HostState(name: machineName)
+        var state = HostState(name: machineName, presentSince: activeSince)
         for task in tasks where !task.archived {
             let local = sessions(of: task).filter { !$0.isRemote }
             guard !local.isEmpty else { continue }
@@ -79,6 +105,30 @@ extension AppStore {
 
     /// Saves when what this Mac publishes changed, so the next sync carries it. Only while sync is
     /// on: with nothing to send it to, a status that changes every few seconds is not worth a save.
+    /// The other Macs heard from recently, by sync in either direction.
+    var liveHosts: [String: HostState] {
+        let now = Date()
+        return hosts.filter { id, _ in hostSeen[id].map { now.timeIntervalSince($0) < LeadMac.stale } ?? false }
+    }
+
+    /// The Mac that sends shared notices and runs the API checks now; this Mac without sync.
+    /// Any Mac heard from counts, not only the ones in this Mac's list: a Mac that is only ever
+    /// synced by the others (one shared into another tailnet) lists none.
+    var leadMac: String {
+        guard syncEnabled else { return Machine.id }
+        let candidates = [LeadMac.Candidate(id: Machine.id, presentSince: activeSince)]
+            + liveHosts.map { LeadMac.Candidate(id: $0.key, presentSince: $0.value.presentSince) }
+        return LeadMac.pick(candidates, background: backgroundHost) ?? Machine.id
+    }
+
+    var isLead: Bool { leadMac == Machine.id }
+
+    /// Leading while the user is at no Mac: a banner here goes unseen, but the phone channels
+    /// still need the notice, so it is not held back for the user's return.
+    var leadsInTheirAbsence: Bool {
+        syncEnabled && !liveHosts.isEmpty && activeSince == nil && !liveHosts.values.contains { $0.presentSince != nil }
+    }
+
     func publishHostState() {
         guard syncEnabled else { return }
         let state = currentHostState()

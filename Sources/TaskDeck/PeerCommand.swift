@@ -30,7 +30,7 @@ enum PeerCommand {
             self.path = path
             // Not this Mac's id: the app on this Mac must see the file as another Mac. Run with
             // TASKDECK_MACHINE_ID to also publish and keep host records as that Mac.
-            machine = ProcessInfo.processInfo.environment["TASKDECK_MACHINE_ID"] ?? ("file:" + path)
+            machine = PeerCommand.identity(path)
         }
 
         func merge(_ theirs: SyncDocument?) throws -> PeerMessage {
@@ -63,7 +63,7 @@ enum PeerCommand {
                 return reply
             } catch {
                 print("\(Date().formatted(date: .omitted, time: .standard)) refused \(message.name): \(error.localizedDescription)")
-                return PeerMessage(schema: SyncSchema.current, machine: "file:" + file, name: "File", error: error.localizedDescription)
+                return PeerMessage(schema: SyncSchema.current, machine: identity(file), name: "File", error: error.localizedDescription)
             }
         })
         server.onStateChange = { problem in if let problem { print(problem); exit(1) } }
@@ -80,7 +80,7 @@ enum PeerCommand {
                 let local = FilePeer(path: file)
                 let data = try Data(contentsOf: URL(fileURLWithPath: file))
                 let snapshot = try AppStore.Snapshot.recordDecoder.decode(AppStore.Snapshot.self, from: data)
-                let message = PeerMessage(schema: SyncSchema.current, machine: "file:" + file, name: "File",
+                let message = PeerMessage(schema: SyncSchema.current, machine: identity(file), name: "File",
                                           document: snapshot.document())
                 let reply = try await PeerClient.send(message, to: peer, secret: secret)
                 _ = try await local.merge(reply.document)
@@ -96,4 +96,10 @@ enum PeerCommand {
     }
 
     private final class Status: @unchecked Sendable { var code: Int32 = 0 }
+
+    /// Who the file peer says it is: TASKDECK_MACHINE_ID when set, so the app treats it as that
+    /// Mac (its presence, its host record); else a name the app can never take for itself.
+    static func identity(_ path: String) -> String {
+        ProcessInfo.processInfo.environment["TASKDECK_MACHINE_ID"] ?? ("file:" + path)
+    }
 }
