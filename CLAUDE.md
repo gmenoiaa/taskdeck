@@ -26,10 +26,39 @@ Things to know:
   without the fields it does not know, so it silently drops newer settings. Merge or rebase on
   main first; `ALLOW_BEHIND_MAIN=1` overrides only when losing those fields is acceptable.
 - `./scripts/make-icon.sh` regenerates the app icon.
-- There is no release, notarisation or distribution step. "Publish" here means installing in
-  `/Applications` on this machine.
+- A build from source takes its version from the latest `v*` tag (0.0.0 with none) and is marked
+  local (`TDLocalBuild`): it never updates itself, and checks only from "Check for Updates…".
+  `VERSION=1.2.0 BUILD=7 ./build.sh` builds as a release instead.
 - `swift build` alone is enough to check that the code compiles, but the app in `/Applications`
-  is only updated by `./build.sh --install`.
+  is only updated by `./build.sh --install` or by the updater.
+
+## Releases and updates
+
+- Pushing a tag like `v1.2.0` runs `.github/workflows/release.yml`. It runs `swift test`, then
+  `./build.sh` with `VERSION` from the tag and `BUILD` from the run number, then
+  `./scripts/make-dmg.sh`. It publishes a GitHub Release with `TaskDeck.dmg` and `TaskDeck.json`
+  (version, build, data version, minimum macOS, SHA-256). There is no notarisation, so a
+  downloaded dmg needs Privacy & Security → Open Anyway on its first open on each Mac.
+- CI signs with the same Apple Development certificate as `build.sh` on the user's Mac, from the
+  Actions secrets `SIGNING_CERTIFICATE_P12` (base64 of a `.p12` export) and
+  `SIGNING_CERTIFICATE_PASSWORD`. Without them the workflow stops; it never publishes an ad-hoc
+  build. Export the certificate that `build.sh` picks (the first in
+  `security find-identity -v -p codesigning`): another one changes the designated requirement, and
+  installed copies then refuse the update.
+- The updater (`Updater.swift`) checks the latest release a minute after launch and every six
+  hours. It never offers an older version, or one whose data version (`schema`) is lower than
+  `SyncSchema.current`. Before anything is installed:
+  1. the dmg's SHA-256 must match `TaskDeck.json`;
+  2. the app in it must have the same bundle id, version and build as `TaskDeck.json`;
+  3. it must meet the running app's own designated requirement (same certificate).
+  An ad-hoc signed copy cannot update itself.
+- Installing quits normally (so timers stop and data saves as on Quit); a `/bin/sh` helper waits
+  for the app to exit, swaps the bundle and reopens it. "Install without asking" waits until no
+  timer runs on this Mac. The two update settings are per Mac, in `UserDefaults`, not in
+  `data.json`.
+- `TASKDECK_UPDATE_FEED=<path to a TaskDeck.json>` points the updater at a local feed instead of
+  GitHub, to test an update without publishing. Launch with
+  `open --env TASKDECK_UPDATE_FEED=… /Applications/TaskDeck.app`.
 
 ## Verifying
 

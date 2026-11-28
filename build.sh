@@ -37,7 +37,22 @@ SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace \
     -output "$APP/Contents/MacOS/TaskDeck" "$APP/Contents/MacOS/TaskDeck" >/dev/null 2>&1
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+# A release (the workflow) sets VERSION and BUILD from the tag. A build from source here takes the
+# latest tag and is marked local, so the updater never replaces it on its own.
+if [ -n "${VERSION:-}" ]; then
+    LOCAL_BUILD="<false/>"
+else
+    VERSION="$( (git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true) | sed 's/^v//')"
+    VERSION="${VERSION:-0.0.0}"
+    LOCAL_BUILD="<true/>"
+fi
+BUILD="${BUILD:-0}"
+if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ && "$BUILD" =~ ^[0-9]+$ ]]; then
+    echo "VERSION must look like 1.2.0 and BUILD like 14 (got '$VERSION', '$BUILD')." >&2
+    exit 1
+fi
+
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -49,8 +64,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>TaskDeck</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>$VERSION</string>
+    <key>CFBundleVersion</key><string>$BUILD</string>
+    <key>TDLocalBuild</key>$LOCAL_BUILD
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>

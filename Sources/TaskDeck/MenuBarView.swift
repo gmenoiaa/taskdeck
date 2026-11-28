@@ -55,6 +55,17 @@ struct MenuBarView: View {
                     .font(.callout).foregroundStyle(.orange)
                     .padding(.horizontal, 12).padding(.vertical, 8)
             }
+            if case .ready(let info) = store.update {
+                HStack(spacing: 8) {
+                    Label("TaskDeck \(info.version) is ready", systemImage: "arrow.down.circle")
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Install and Restart") { store.installUpdate() }
+                        .controlSize(.small)
+                        .help(store.timerRunsHere ? "Stops the timers running on this Mac" : "")
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+            }
             ForEach(standupsNow, id: \.space.id) { item in
                 HStack(spacing: 8) {
                     Circle().fill(item.space.color).frame(width: 8, height: 8)
