@@ -1,6 +1,43 @@
 import SwiftUI
 import AppKit
 
+/// Sync has stopped going through: shown on the board and in the menu bar, and a click opens the
+/// Sync settings, where each Mac's own error is.
+struct SyncWarningView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    /// The menu bar has room for the reason; the toolbar shows only an icon with it as the tooltip.
+    var compact = false
+
+    var body: some View {
+        if let warning = store.syncWarning(now: store.now) {
+            Button {
+                UserDefaults.standard.set("sync", forKey: "settingsTab")
+                NSApp.activate(ignoringOtherApps: true)
+                openSettings()
+            } label: {
+                if compact {
+                    Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 4)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(warning.title, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                            .foregroundStyle(.orange)
+                        Text(warning.reason).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+            .help("\(warning.title). \(warning.reason) Click for the Sync settings.")
+            .accessibilityLabel(warning.title)
+        }
+    }
+}
+
 /// Syncing with the user's other Macs over Tailscale: on or off, the pairing secret, the other Macs.
 struct SyncSettings: View {
     @Environment(AppStore.self) private var store

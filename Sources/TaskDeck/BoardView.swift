@@ -597,6 +597,9 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                     TodayBreakdown().environment(store)
                 }
             }
+            ToolbarItem(placement: .navigation) {
+                SyncWarningView(compact: true)
+            }
             // A field of its own instead of the system search item: that one always sits last in the
             // toolbar and takes all the room left, and this one goes before the buttons at a fixed width.
             ToolbarItem(placement: .primaryAction) {

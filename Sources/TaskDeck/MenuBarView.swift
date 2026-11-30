@@ -55,6 +55,8 @@ struct MenuBarView: View {
                     .font(.callout).foregroundStyle(.orange)
                     .padding(.horizontal, 12).padding(.vertical, 8)
             }
+            SyncWarningView()
+                .padding(.horizontal, 12).padding(.vertical, 6)
             if case .ready(let info) = store.update {
                 HStack(spacing: 8) {
                     Label("TaskDeck \(info.version) is ready", systemImage: "arrow.down.circle")

@@ -10,6 +10,43 @@ struct PeerStatus: Equatable {
     var syncing = false
 }
 
+/// Sync has not gone through for a while: what the board and the menu bar say about it.
+struct SyncWarning: Equatable {
+    var title: String
+    var reason: String
+
+    struct Peer {
+        var name: String
+        var lastSynced: Date?
+        var error: String?
+    }
+
+    /// A Mac not synced with for `LeadMac.stale` (the time after which it stops counting for the
+    /// lead too), so a sleep or a network change in between says nothing. A Mac that lists no
+    /// other Mac only ever gets synced by them, so it goes by when it last heard from any.
+    /// `since` stands in for a sync not seen yet: when this run of the app started.
+    static func make(peers: [Peer], lastHeard: Date?, serverProblem: String?, since: Date, now: Date) -> SyncWarning? {
+        func when(_ date: Date?) -> String {
+            guard let date else { return "since TaskDeck opened" }
+            let sameDay = Calendar.current.isDate(date, inSameDayAs: now)
+            return "since " + date.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        }
+        func quiet(_ date: Date?) -> Bool { now.timeIntervalSince(date ?? since) >= LeadMac.stale }
+
+        if peers.isEmpty {
+            guard quiet(lastHeard) else { return nil }
+            return SyncWarning(title: "No other Mac has synced \(when(lastHeard))",
+                               reason: serverProblem ?? "Check that TaskDeck is open and Tailscale is connected on the other Mac.")
+        }
+        let stuck = peers.filter { quiet($0.lastSynced) }
+        guard let first = stuck.first else { return nil }
+        let title = stuck.count == 1
+            ? "Not syncing with \(AppStore.shortHostName(first.name)) \(when(first.lastSynced))"
+            : "Not syncing with \(stuck.count) Macs"
+        return SyncWarning(title: title, reason: serverProblem ?? first.error ?? "No answer yet.")
+    }
+}
+
 /// Syncing with the user's other Macs over Tailscale. Each sync is one round trip: this Mac sends
 /// its records, the other merges them into its own, saves, and sends back the result, which this
 /// Mac merges with whatever changed meanwhile. Both end up the same, and a Mac that can only be
@@ -70,6 +107,20 @@ extension AppStore {
                 try? await Task.sleep(for: Self.syncEvery)
             }
         }
+    }
+
+    /// Why the other Macs are not getting this one's changes, once it has lasted; nil while sync
+    /// works or is off.
+    func syncWarning(now: Date) -> SyncWarning? {
+        guard syncEnabled, saveBlocked == nil else { return nil }
+        let peers = syncPeers.map { peer in
+            let status = peerStatus[peer] ?? PeerStatus()
+            // The Mac's own name once it answered; before that, the first part of its tailnet name.
+            let name = status.name ?? String(peer.split(separator: ".").first ?? Substring(peer))
+            return SyncWarning.Peer(name: name, lastSynced: status.lastSynced, error: status.error)
+        }
+        return SyncWarning.make(peers: peers, lastHeard: hostSeen.values.max(), serverProblem: syncServerProblem,
+                                since: launchedAt, now: now)
     }
 
     static let syncRetryEvery: Duration = .seconds(15)
