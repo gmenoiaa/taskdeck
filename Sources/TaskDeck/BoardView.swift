@@ -715,15 +715,25 @@ struct SessionBadges: View {
             .help("\(status.isAboutPullRequest ? status.detail : "A pull request is open for this worktree.") Click to open it.")
         }
         if session.isRemote {
-            // Nothing here can open it: the worktree and the terminal are on the other Mac.
+            // The worktree and the terminal are on the other Mac: a click opens it there over SSH,
+            // or says why it cannot (`RemoteSession`).
             let mac = store.hostName(session.host)
-            let help = "Agent session “\(session.name)” in \(session.repoName) runs on \(mac). \(status?.isAboutPullRequest == true ? "" : status?.detail ?? "") Open it on that Mac."
+            let opens = if case .ssh = store.remoteRoute(of: session) {
+                "Click to open it here over SSH."
+            } else {
+                "Click to see why it cannot be opened from here."
+            }
+            let help = "Agent session “\(session.name)” in \(session.repoName) runs on \(mac). \(status?.isAboutPullRequest == true ? "" : status?.detail ?? "") \(opens)"
             if wraps {
                 // Apart from the status, so the flow can put the Mac on a line of its own on a narrow card.
-                SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil,
-                             host: store.badgeName(session.host) == nil ? "" : nil)
-                    .fixedSize()
-                    .help(help)
+                Button { Task { await Runners.reveal(session) } } label: {
+                    SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil,
+                                 host: store.badgeName(session.host) == nil ? "" : nil)
+                        .fixedSize()
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(help)
                 if let name = store.badgeName(session.host) {
                     Label(name, systemImage: "desktopcomputer")
                         .labelStyle(.titleAndIcon)
@@ -736,10 +746,14 @@ struct SessionBadges: View {
                         .help(help)
                 }
             } else {
-                SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil,
-                             host: store.badgeName(session.host) ?? "")
-                    .fixedSize()
-                    .help(help)
+                Button { Task { await Runners.reveal(session) } } label: {
+                    SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil,
+                                 host: store.badgeName(session.host) ?? "")
+                        .fixedSize()
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(help)
             }
         } else {
             Button { Task { await Runners.reveal(session) } } label: {

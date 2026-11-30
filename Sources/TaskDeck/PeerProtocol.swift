@@ -13,6 +13,17 @@ struct PeerMessage: Codable {
     var document: SyncDocument?
     /// Set on a refusal, in words for the settings.
     var error: String?
+    /// What the sender's build can do for the other Mac besides syncing (`PeerFeature`); nil from
+    /// a build that knows none.
+    var features: [String]? = PeerFeature.mine
+}
+
+/// What a Mac can do for another one, told in each sync so the other knows before it asks.
+enum PeerFeature {
+    /// `TaskDeck attach <session id>` exists, so its sessions can be opened over SSH. An older
+    /// build would start the whole app instead, so nothing tries before the Mac says it can.
+    static let attach = "attach"
+    static let mine = [attach]
 }
 
 /// Every request and answer is signed with the pairing secret both Macs hold. Being on the

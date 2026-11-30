@@ -614,6 +614,9 @@ struct SessionsList: View {
                     }
                     if Runners.of(session)?.capabilities.contains(.reveal) == true {
                         Button("Open in \(runner)") { Task { await Runners.reveal(session) } }
+                    } else if session.isRemote, session.runnerId == ClaudeCodeRunner.id {
+                        Button("Open over SSH") { Task { await Runners.reveal(session) } }
+                            .help("Opens it in a terminal here, attached on \(store.hostName(session.host)) over SSH.")
                     }
                     if let id = session.worktreeId, store.removingWorktrees.contains(id) {
                         ProgressView().controlSize(.small).help("Removing the worktree in \(runner)…")

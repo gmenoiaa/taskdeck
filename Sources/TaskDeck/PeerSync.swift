@@ -8,6 +8,9 @@ struct PeerStatus: Equatable {
     var schema: Int?
     var error: String?
     var syncing = false
+    /// The other Mac's `Machine.id` and what it can do (`PeerFeature`), once it answered.
+    var machine: String?
+    var features: [String] = []
 }
 
 /// Sync has not gone through for a while: what the board and the menu bar say about it.
@@ -169,6 +172,8 @@ extension AppStore {
                 if let theirs = reply.document { try mergeIn(theirs) }
                 status.name = reply.name
                 status.schema = reply.schema
+                status.machine = reply.machine
+                status.features = reply.features ?? []
                 status.lastSynced = Date()
                 status.error = nil
             } catch {

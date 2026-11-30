@@ -263,6 +263,7 @@ final class AppStore {
             Task { await Runners.reveal(session) }
         }
         Notifier.onReminder = { [weak self] task, id, snooze in self?.answerReminder(task: task, id: id, snooze: snooze) }
+        Runners.openRemote = { [weak self] session in await self?.openRemote(session) }
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.now = Date()

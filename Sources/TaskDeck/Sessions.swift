@@ -288,9 +288,20 @@ enum Runners {
     static var hasChoice: Bool { all.count > 1 }
 
     /// The name of the runner that holds the session, for text such as "Open in Orca".
-    static func label(of session: AgentSession) -> String { of(session)?.label ?? session.runnerId }
+    static func label(of session: AgentSession) -> String {
+        session.isRemote ? "Terminal over SSH" : of(session)?.label ?? session.runnerId
+    }
 
-    static func reveal(_ session: AgentSession) async { await of(session)?.reveal(session) }
+    /// Set by the store: opens a session of another Mac (`RemoteSession`), which no runner here can.
+    @MainActor static var openRemote: ((AgentSession) async -> Void)?
+
+    static func reveal(_ session: AgentSession) async {
+        if session.isRemote {
+            await openRemote?(session)
+        } else {
+            await of(session)?.reveal(session)
+        }
+    }
 }
 
 // MARK: Shared helpers

@@ -119,6 +119,16 @@ struct SyncSettings: View {
                 Text("The name the other Mac has in Tailscale. This Mac syncs with them every two minutes and a few seconds after each change. A Mac that can only be reached, not reach out (one shared into another tailnet), still gets everything when this one syncs.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if store.syncEnabled {
+                Section("Opening sessions from another Mac") {
+                    RemoteLoginRow()
+                    ForEach(store.syncPeers, id: \.self) { peer in
+                        SSHTestRow(peer: peer, name: store.peerStatus[peer]?.name)
+                    }
+                    Text("A Claude Code session running on one Mac opens on another in a terminal, over SSH. On the Mac that runs the sessions, turn on Remote Login (for your user only) and add the other Mac's SSH key to ~/.ssh/authorized_keys. SSH logs in with the same user name; set another one in ~/.ssh/config. Only the session's id goes over; sync itself never runs anything on another Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(width: 560, height: 560)
@@ -169,5 +179,84 @@ private struct PeerRow: View {
                 .buttonStyle(.borderless)
                 .help("Stop syncing with this Mac")
         }
+    }
+}
+
+/// "Test SSH" for one Mac: whether its sessions would open from here, and if not, why.
+private struct SSHTestRow: View {
+    @Environment(AppStore.self) private var store
+    let peer: String
+    let name: String?
+    @State private var testing = false
+    @State private var result: (ok: Bool, text: String)?
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name.map(AppStore.shortHostName) ?? peer)
+                if let result {
+                    Label(result.text, systemImage: result.ok ? "checkmark.circle" : "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(result.ok ? Color.green : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer()
+            if testing {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Test SSH") {
+                    testing = true
+                    Task {
+                        result = await store.testSSH(peer)
+                        testing = false
+                    }
+                }
+                .tint(nil)
+            }
+        }
+    }
+}
+
+/// Whether this Mac's sessions can be opened from the others: Remote Login, and a way to it.
+private struct RemoteLoginRow: View {
+    @State private var on: Bool?
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("This Mac")
+                Group {
+                    switch on {
+                    case true?: Label("Remote Login is on: the other Macs can open its sessions.", systemImage: "checkmark.circle")
+                        .foregroundStyle(.green)
+                    case false?: Label("Remote Login is off: its sessions open only here. It is under Advanced in Sharing.",
+                                       systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                    case nil: Text("Checking Remote Login…").foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Open Sharing Settings…") {
+                // Sharing itself: System Settings has no link straight to its Remote Login switch.
+                if let url = URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .tint(nil)
+        }
+        // Checked again whenever the app comes back, as after turning it on in System Settings.
+        .task { on = await Self.remoteLoginOn() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { on = await Self.remoteLoginOn() }
+        }
+    }
+
+    /// Whether SSH answers on this Mac. Asking System Settings needs an administrator; the port does not.
+    static func remoteLoginOn() async -> Bool {
+        let reply = try? await Shell.run("/usr/bin/nc", ["-z", "-G", "2", "127.0.0.1", "22"], timeout: 5)
+        return reply?.status == 0
     }
 }
