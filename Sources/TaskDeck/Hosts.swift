@@ -87,6 +87,27 @@ extension AppStore {
         return hosts[id]?.name ?? "another Mac"
     }
 
+    /// A Mac's name short enough for a badge, nil when it is still too long to fit beside the status.
+    func badgeName(_ id: String?) -> String? {
+        let name = Self.shortHostName(hostName(id))
+        return name.count <= 16 ? name : nil
+    }
+
+    /// "Geiser’s Mac mini" is "Mac mini": every Mac of one person starts the same way.
+    nonisolated static func shortHostName(_ name: String) -> String {
+        for mark in ["’s ", "'s "] {
+            if let range = name.range(of: mark), !name[range.upperBound...].isEmpty {
+                return String(name[range.upperBound...])
+            }
+        }
+        return name
+    }
+
+    /// The other Mac whose timer runs on this task, if one does.
+    func timerHost(of task: TaskItem) -> String? {
+        task.entries.first { $0.end == nil && !$0.isLocal }?.machine
+    }
+
     /// This Mac and the other Macs that have published, this Mac first.
     var knownHosts: [(id: String, name: String)] {
         [(Machine.id, "This Mac")] + hosts.sorted { $0.value.name < $1.value.name }.map { ($0.key, $0.value.name) }
