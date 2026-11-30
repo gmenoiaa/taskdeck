@@ -25,10 +25,15 @@ enum AttachedTerminal {
     /// The process showing session `short` in a terminal: the script TaskDeck opened for it, or a
     /// `claude attach <short>` typed by hand.
     static func attachment(of short: String, in processes: [Process]) -> Process? {
-        let script = "taskdeck-attach-\(short).command"
-        return processes.first { process in
+        attachment(script: "taskdeck-attach-\(short).command", claude: short, in: processes)
+    }
+
+    /// The process running `script` in a terminal, or `claude attach <claude>` when given.
+    static func attachment(script: String, claude short: String?, in processes: [Process]) -> Process? {
+        processes.first { process in
             guard process.tty != "??" else { return false }
             if process.command.contains(script) { return true }
+            guard let short else { return false }
             let words = process.command.split(separator: " ")
             guard let at = words.firstIndex(of: "attach"), at > 0, at + 1 < words.count else { return false }
             return words[at - 1].hasSuffix("claude") && words[at + 1] == Substring(short)
@@ -38,10 +43,15 @@ enum AttachedTerminal {
     /// Brings forward the terminal window attached to session `short`. False when there is none,
     /// so the caller opens one.
     static func focus(short: String) async -> Bool {
+        await focus(script: "taskdeck-attach-\(short).command", claude: short)
+    }
+
+    /// Brings forward the terminal running `script` (or `claude attach <claude>`). False when none does.
+    static func focus(script: String, claude short: String?) async -> Bool {
         guard let reply = try? await Shell.run("/bin/ps", ["-axo", "pid=,ppid=,tty=,args="], timeout: 10),
               reply.status == 0, let text = String(data: reply.out, encoding: .utf8) else { return false }
         let processes = parse(text)
-        guard let found = attachment(of: short, in: processes),
+        guard let found = attachment(script: script, claude: short, in: processes),
               let app = await MainActor.run(body: { owningApp(of: found, in: processes) }) else { return false }
         let tty = "/dev/" + found.tty
         // Terminal and iTerm can pick the tab by its tty; any other terminal is only brought forward.

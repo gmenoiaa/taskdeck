@@ -38,6 +38,8 @@ enum PeerCommand {
             var snapshot = try AppStore.Snapshot.recordDecoder.decode(AppStore.Snapshot.self, from: data)
             snapshot.schema = snapshot.schema ?? SyncSchema.current
             var reply = PeerMessage(schema: SyncSchema.current, machine: machine, name: "File \(URL(fileURLWithPath: path).lastPathComponent)")
+            // A data file runs no sessions, so it offers nothing to open.
+            reply.features = nil
             guard let theirs else { return reply }
             let merged = try SyncMerge.merge(snapshot.document(), theirs)
             let result = try snapshot.applying(merged)

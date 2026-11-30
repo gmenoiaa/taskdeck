@@ -94,7 +94,12 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
 - Each Mac publishes its own sessions as the record `host:<Machine.id>` (`Hosts.swift`), which
   only that Mac writes; `applying` never takes this Mac's own from another. Other Macs' sessions
   come back as `AgentSession` with `host` set (`isRemote`): `Runners.of` returns nil for them, so
-  nothing opens, stops or removes them here, and notifications skip them. A queued task carries
+  nothing stops or removes them here, and notifications skip them. A remote Claude Code session
+  opens only over SSH (`RemoteSession.swift`): a terminal here runs
+  `ssh -t <tailnet name> …/TaskDeck attach <session id>`, and `AttachCommand` on that Mac reads its
+  own data file (never writes it) and becomes `claude attach`. Only a session UUID crosses; never
+  send paths or homes, and never let the sync channel run anything. A Mac is only asked once its
+  sync reply listed `PeerFeature.attach`: an older build given `attach` would start the whole app. A queued task carries
   `runOn`, set when it enters the queue; only that Mac's queue starts it. `TASKDECK_MACHINE_ID`
   gives a test peer on the same Mac its own identity.
 - `swift test` runs the tests in `Tests/TaskDeckTests`.
