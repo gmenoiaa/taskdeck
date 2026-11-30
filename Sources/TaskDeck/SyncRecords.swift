@@ -18,6 +18,24 @@ struct SyncedSettings: Codable, Equatable {
     var backgroundHost: String?
 }
 
+/// When the shared notices that belong to no task were last sent, as one record ("said"), so the
+/// Mac that takes over as lead does not send them again. Only ever moves forward: merging keeps
+/// the later of the two dates.
+struct SaidNotices: Codable, Equatable {
+    /// By space id.
+    var standup: [String: Date]?
+    var unlogged: Date?
+
+    /// The later date of each, from both copies, for the spaces in `spaces`.
+    func keepingLater(of local: SaidNotices, spaces: Set<String>) -> SaidNotices {
+        var standups = local.standup ?? [:]
+        for (space, date) in standup ?? [:] where date > (standups[space] ?? .distantPast) { standups[space] = date }
+        standups = standups.filter { spaces.contains($0.key) }
+        return SaidNotices(standup: standups.isEmpty ? nil : standups,
+                           unlogged: [unlogged, local.unlogged].compactMap { $0 }.max())
+    }
+}
+
 extension Project {
     /// The space as it follows the user: without the fields that name things on one Mac.
     var synced: Project {
@@ -119,8 +137,10 @@ extension AppStore.Snapshot {
                        queueHost: queueHost, backgroundHost: backgroundHost)
     }
 
+    var said: SaidNotices { SaidNotices(standup: standupRemindedAt, unlogged: unloggedRemindedAt) }
+
     /// Every record that follows the user, by key: "task:<id>", "space:<id>", "goal:<id>",
-    /// "standup:<space id>", "columns" and "settings".
+    /// "standup:<space id>", "columns", "settings", "said" and "assigned".
     func syncRecords() -> [String: Data] {
         var out: [String: Data] = [:]
         func put<Value: Encodable>(_ key: String, _ value: Value) {
@@ -132,6 +152,10 @@ extension AppStore.Snapshot {
         for (space, note) in standups ?? [:] { put("standup:\(space)", note) }
         put("columns", columns ?? [])
         put("settings", settings)
+        put("said", said)
+        // Assigned tickets already told about. Only the lead Mac changes it after the first look,
+        // so the newest copy is the right one and no merging of the two is needed.
+        if let knownAssigned { put("assigned", knownAssigned.sorted()) }
         for (host, state) in hosts ?? [:] { put("host:\(host)", state) }
         return out
     }
@@ -190,6 +214,16 @@ extension AppStore.Snapshot {
             out.sessionAgent = s.sessionAgent
             out.queueHost = s.queueHost
             out.backgroundHost = s.backgroundHost
+        }
+        // Like the marks on tasks: what was said here stays said, whichever copy won.
+        if let data = merged.records["said"] {
+            let theirs = try Self.recordDecoder.decode(SaidNotices.self, from: data)
+            let said = theirs.keepingLater(of: self.said, spaces: Set(out.projects.map(\.id.uuidString)))
+            out.standupRemindedAt = said.standup
+            out.unloggedRemindedAt = said.unlogged
+        }
+        if let data = merged.records["assigned"] {
+            out.knownAssigned = try Self.recordDecoder.decode([String].self, from: data)
         }
         out.schema = merged.schema
         out.sync = merged.meta

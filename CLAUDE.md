@@ -133,7 +133,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   chosen `backgroundHost`, else the lowest id; a Mac not heard from in 10 minutes does not count.
   Gate any new shared notice on `isLead`; notices about this Mac's own timers or sessions stay local.
   What was said stays said across merges (`TaskItem.keepingSaidMarks`: reminder `firedAt`, pull
-  request `announced` and `feedbackSeenAt`), so mark a new kind of sent notice there too.
+  request `announced` and `feedbackSeenAt`; `SaidNotices`, the "said" record: standup and
+  unlogged-time dates, kept at the later of the two), so mark a new kind of sent notice there too.
+  The assigned tickets already told about are the "assigned" record, moved on only by the lead
+  after the first look, so the Mac that takes over tells exactly what the old lead had not.
 - Sync stamps are saved as seconds with their fraction (`SyncMeta`, schema 2): whole-second dates
   made two edits in the same second look like a tie. A tie picks the larger record bytes, so both
   Macs agree.

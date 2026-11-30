@@ -5,7 +5,9 @@ import Foundation
 /// written by a newer one (it would drop the fields it does not know).
 enum SyncSchema {
     // 2: sync stamps are written as seconds with their fraction (`SyncMeta`).
-    static let current = 2
+    // 3: the standup and unlogged-time reminder dates and the assigned tickets already told
+    //    about are synced ("said", "assigned"); an older build would drop them as deleted.
+    static let current = 3
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

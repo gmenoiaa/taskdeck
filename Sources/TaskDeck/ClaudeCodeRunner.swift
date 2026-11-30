@@ -230,14 +230,18 @@ struct ClaudeCodeRunner: SessionRunner {
         return text.isEmpty ? Shell.message(reply, tool: "claude") : String(text.prefix(400))
     }
 
-    /// Opens the session in a terminal window with `claude attach`. The window shows the session
-    /// as it runs; closing it leaves the session running.
+    /// Opens the session in a terminal window with `claude attach`, or brings forward the window
+    /// already attached to it. The window shows the session as it runs; closing it leaves the
+    /// session running.
     func reveal(_ session: AgentSession) async {
         guard let worktreeId = session.worktreeId, let (short, home) = Self.parse(worktreeId),
               let claude = ClaudeCode.executable else { return }
+        if await AttachedTerminal.focus(short: short) { return }
         var lines = ["#!/bin/zsh -l"]
         if !home.isEmpty { lines.append("export CLAUDE_CONFIG_DIR=\(Sessions.shellQuoted(home))") }
-        lines.append("exec \(Sessions.shellQuoted(claude)) attach \(Sessions.shellQuoted(short))")
+        // Not `exec`: the shell running this script keeps its name in the process list, which is
+        // how the window is found again (`AttachedTerminal`).
+        lines.append("\(Sessions.shellQuoted(claude)) attach \(Sessions.shellQuoted(short))")
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("taskdeck-attach-\(short).command")
         do {
             try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
