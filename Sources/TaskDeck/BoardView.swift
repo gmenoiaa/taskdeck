@@ -690,6 +690,7 @@ struct SessionBadges: View {
     /// Hands the two badges to the parent one by one, so a `FlowLayout` can put the second on
     /// its own line. As one unit they were wider than a narrow card and pushed it out of its lane.
     var wraps = false
+    @Environment(AppStore.self) private var store
 
     var body: some View {
         if wraps { badges } else { HStack(spacing: 4) { badges } }
@@ -710,13 +711,42 @@ struct SessionBadges: View {
             .buttonStyle(.plain)
             .help("\(status.isAboutPullRequest ? status.detail : "A pull request is open for this worktree.") Click to open it.")
         }
-        Button { Task { await Runners.reveal(session) } } label: {
-            SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil)
-                .fixedSize()
-                .contentShape(Capsule())
+        if session.isRemote {
+            // Nothing here can open it: the worktree and the terminal are on the other Mac.
+            let mac = store.hostName(session.host)
+            let help = "Agent session “\(session.name)” in \(session.repoName) runs on \(mac). \(status?.isAboutPullRequest == true ? "" : status?.detail ?? "") Open it on that Mac."
+            if wraps {
+                // Apart from the status, so the flow can put the Mac on a line of its own on a narrow card.
+                SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil,
+                             host: store.badgeName(session.host) == nil ? "" : nil)
+                    .fixedSize()
+                    .help(help)
+                if let name = store.badgeName(session.host) {
+                    Label(name, systemImage: "desktopcomputer")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .foregroundStyle(.secondary)
+                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                        .help(help)
+                }
+            } else {
+                SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil,
+                             host: store.badgeName(session.host) ?? "")
+                    .fixedSize()
+                    .help(help)
+            }
+        } else {
+            Button { Task { await Runners.reveal(session) } } label: {
+                SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil)
+                    .fixedSize()
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Agent session “\(session.name)” in \(session.repoName). \(status?.isAboutPullRequest == true ? "" : status?.detail ?? "") Click to open it in \(Runners.label(of: session)).")
         }
-        .buttonStyle(.plain)
-        .help("Agent session “\(session.name)” in \(session.repoName). \(status?.isAboutPullRequest == true ? "" : status?.detail ?? "") Click to open it in \(Runners.label(of: session)).")
     }
 }
 
@@ -1373,6 +1403,9 @@ struct TaskCard: View {
                         // The clock sits in the button that stops it. It counts this sitting only; the
                         // task's whole time is in the top row.
                         HStack(spacing: 4) {
+                            if store.timerHost(of: task) != nil {
+                                Image(systemName: "desktopcomputer").font(.system(size: 9, weight: .bold))
+                            }
                             Text(Fmt.clock(task.currentStretch(now: store.now)))
                                 .font(.caption.weight(.semibold)).monospacedDigit()
                             Image(systemName: "pause.fill").font(.system(size: 9, weight: .bold))
@@ -1397,7 +1430,9 @@ struct TaskCard: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .help(running ? "This sitting, since the timer was started. Click to pause." : "Start timer")
+                .help(!running ? "Start timer"
+                      : store.timerHost(of: task).map { "Started on \(store.hostName($0)). Click to pause it there too: the other Mac stops it when they next sync." }
+                      ?? "This sitting, since the timer was started. Click to pause.")
                 // The running clock always shows, so it can always be stopped.
                 .opacity(hovering || running ? 1 : 0)
             }

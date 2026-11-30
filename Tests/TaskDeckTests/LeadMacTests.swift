@@ -56,3 +56,12 @@ final class SaidMarksTests: XCTestCase {
         XCTAssertNotNil(merged.pullRequests?[0].feedbackSeenAt)
     }
 }
+
+final class HostNameTests: XCTestCase {
+    func testTheOwnerIsLeftOffAMacsName() {
+        XCTAssertEqual(AppStore.shortHostName("Geiser’s Mac mini"), "Mac mini")
+        XCTAssertEqual(AppStore.shortHostName("Geiser's MacBook Pro (16)"), "MacBook Pro (16)")
+        XCTAssertEqual(AppStore.shortHostName("deskserver"), "deskserver")
+        XCTAssertEqual(AppStore.shortHostName("Geiser’s "), "Geiser’s ")
+    }
+}
