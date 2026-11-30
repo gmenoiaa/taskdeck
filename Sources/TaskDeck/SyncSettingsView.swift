@@ -182,22 +182,34 @@ private struct PeerRow: View {
     }
 }
 
-/// "Test SSH" for one Mac: whether its sessions would open from here, and if not, why.
+/// "Test SSH" for one Mac: whether its sessions would open from here, and if not, why. When that
+/// Mac does not know this one's key, the button that adds it.
 private struct SSHTestRow: View {
     @Environment(AppStore.self) private var store
     let peer: String
     let name: String?
     @State private var testing = false
-    @State private var result: (ok: Bool, text: String)?
+    @State private var result: SSHCheck?
 
     var body: some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(name.map(AppStore.shortHostName) ?? peer)
                 if let result {
                     Label(result.text, systemImage: result.ok ? "checkmark.circle" : "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(result.ok ? Color.green : Color.orange)
                         .fixedSize(horizontal: false, vertical: true)
+                    if result.needsKey {
+                        Button("Add This Mac’s Key…") {
+                            Task {
+                                if let problem = await store.addKey(to: peer) {
+                                    self.result = SSHCheck(ok: false, text: problem)
+                                }
+                            }
+                        }
+                        .tint(nil)
+                        .help("Opens Terminal to add TaskDeck’s SSH key from this Mac to \(name.map(AppStore.shortHostName) ?? peer). You type that Mac’s password there, once.")
+                    }
                 }
             }
             Spacer()
@@ -214,9 +226,17 @@ private struct SSHTestRow: View {
                 .tint(nil)
             }
         }
+        // Back from Terminal after adding the key: test again without being asked.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard result?.needsKey == true, !testing else { return }
+            testing = true
+            Task {
+                result = await store.testSSH(peer)
+                testing = false
+            }
+        }
     }
 }
-
 /// Whether this Mac's sessions can be opened from the others: Remote Login, and a way to it.
 private struct RemoteLoginRow: View {
     @State private var on: Bool?
