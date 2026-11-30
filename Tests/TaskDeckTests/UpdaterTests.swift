@@ -19,14 +19,14 @@ final class UpdaterTests: XCTestCase {
     }
 
     private func info(dmg: String = "TaskDeck.dmg", sha: String = String(repeating: "a", count: 64)) -> Data {
-        Data(#"{"version":"1.2.0","build":7,"schema":2,"minimumSystem":"14.0","dmg":"\#(dmg)","sha256":"\#(sha)"}"#.utf8)
+        Data(#"{"version":"1.2.0","build":7,"schema":3,"minimumSystem":"14.0","dmg":"\#(dmg)","sha256":"\#(sha)"}"#.utf8)
     }
 
     func testAReleaseFileIsRead() throws {
         let release = try UpdateFeed.decode(info())
         XCTAssertEqual(release.version, "1.2.0")
         XCTAssertEqual(release.build, 7)
-        XCTAssertEqual(release.schema, 2)
+        XCTAssertEqual(release.schema, 3)
     }
 
     func testADmgNameThatLeavesItsFolderIsRefused() {

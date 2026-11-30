@@ -95,7 +95,9 @@ extension AppStore {
             }
             return
         }
-        guard ids != known else { return }
+        // The list is shared between Macs and moved on only by the one that tells: another Mac
+        // taking note silently would leave the lead, once it takes over, nothing to tell.
+        guard ids != known, isLead else { return }
         // What is assigned now, not everything ever seen: a ticket handed to someone else and
         // then back to me is news again. A tracker that failed keeps its last list in
         // `assignedTickets`, so its tickets are not forgotten by one bad answer.
@@ -103,8 +105,7 @@ extension AppStore {
         save()
         // On the board or not: a card already there is the usual case of a ticket coming back.
         let fresh = current.filter { !known.contains($0.id) && !ignoredAssigned.contains($0.id) }
-        // Every Mac keeps its own list for the bell; one tells about it.
-        guard notify.assigned, isLead, !fresh.isEmpty else { return }
+        guard notify.assigned, !fresh.isEmpty else { return }
         let lines = fresh.prefix(4).map { "\($0.displayRef) \($0.title)" }.joined(separator: "\n")
         Notifier.send(kind: .assigned, title: fresh.count == 1 ? "Ticket assigned to you" : "\(fresh.count) tickets assigned to you",
                       body: lines + (fresh.count > 4 ? "\n…" : ""))

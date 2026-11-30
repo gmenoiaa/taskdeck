@@ -69,6 +69,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>TDLocalBuild</key>$LOCAL_BUILD
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>TaskDeck brings forward the terminal tab already showing an agent session, instead of opening another.</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 </dict>
 </plist>

@@ -132,6 +132,31 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertEqual(merged.agentQueueLimit, 3)
     }
 
+    func testSentNoticesStaySentWhicheverCopyWins() throws {
+        let work = Project(name: "Work"), home = Project(name: "Home")
+        var mine = AppStore.Snapshot(projects: [work, home], tasks: [])
+        mine.standupRemindedAt = [work.id.uuidString: at(8), home.id.uuidString: at(2)]
+        mine.unloggedRemindedAt = at(3)
+        mine.knownAssigned = ["old"]
+        // The other Mac led meanwhile: it reminded about Home's standup later and told about a
+        // new ticket, but had not heard about Work's reminder, nor a space it never had.
+        var theirs = AppStore.Snapshot(projects: [work, home], tasks: [])
+        theirs.standupRemindedAt = [home.id.uuidString: at(6), UUID().uuidString: at(6)]
+        theirs.unloggedRemindedAt = at(1)
+        theirs.knownAssigned = ["old", "new"]
+
+        var mineDoc = mine.document(), theirDoc = theirs.document()
+        for key in mineDoc.records.keys { mineDoc.meta.modified[key] = at(1) }
+        for key in theirDoc.records.keys { theirDoc.meta.modified[key] = at(5) }
+
+        let merged = try mine.applying(SyncMerge.merge(mineDoc, theirDoc, now: at(10)))
+        XCTAssertEqual(merged.standupRemindedAt, [work.id.uuidString: at(8), home.id.uuidString: at(6)])
+        XCTAssertEqual(merged.unloggedRemindedAt, at(3))
+        XCTAssertEqual(merged.knownAssigned, ["new", "old"])
+        // What this Mac kept differs from the winning record, so it is stamped and goes back.
+        XCTAssertNotEqual(merged.syncRecords()["said"], theirDoc.records["said"])
+    }
+
     func testMachineFieldsDoNotMakeARecordDiffer() {
         var space = Project(name: "Work")
         let before = AppStore.Snapshot(projects: [space], tasks: []).syncRecords()
