@@ -44,7 +44,8 @@ final class RemoteSessionTests: XCTestCase {
     func testTheScriptSendsOnlyTheSessionId() {
         let id = UUID()
         let script = RemoteSession.script(host: "desk", session: id)
-        XCTAssertTrue(script.contains("ssh -t 'desk' /Applications/TaskDeck.app/Contents/MacOS/TaskDeck attach \(id.uuidString)"))
+        XCTAssertTrue(script.contains("ssh -t "))
+        XCTAssertTrue(script.contains("'desk' /Applications/TaskDeck.app/Contents/MacOS/TaskDeck attach \(id.uuidString)"))
         XCTAssertEqual(RemoteSession.scriptName(id), "taskdeck-ssh-\(id.uuidString).command")
     }
 
@@ -75,5 +76,17 @@ final class RemoteSessionTests: XCTestCase {
         XCTAssertTrue(RemoteSession.explain(status: 255, error: "ssh: connect to host desk port 22: Connection refused").contains("Remote Login"))
         XCTAssertTrue(RemoteSession.explain(status: 255, error: "me@desk: Permission denied (publickey).").contains("SSH key"))
         XCTAssertTrue(RemoteSession.explain(status: 255, error: "Host key verification failed.").contains("accept its key"))
+    }
+
+    func testAMissingKeyOffersToAddIt() {
+        XCTAssertTrue(RemoteSession.needsKey("me@desk: Permission denied (publickey,password,keyboard-interactive)."))
+        XCTAssertTrue(RemoteSession.needsKey("Received disconnect from 100.1.2.3: Too many authentication failures"))
+        XCTAssertFalse(RemoteSession.needsKey("ssh: connect to host desk port 22: Connection refused"))
+    }
+
+    func testTheKeyIsAddedWithAPasswordTypedInTheTerminal() {
+        let script = RemoteSession.copyKeyScript(host: "desk")
+        XCTAssertTrue(script.contains("/usr/bin/ssh-copy-id -i '\(RemoteSession.keyPath).pub' -o PubkeyAuthentication=no 'desk'"))
+        XCTAssertTrue(RemoteSession.keyPath.hasSuffix("/.ssh/taskdeck_ed25519"))
     }
 }
