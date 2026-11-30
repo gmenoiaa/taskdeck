@@ -206,6 +206,8 @@ final class AppStore {
     var backgroundHost: String?
     /// When each other Mac was last heard from, by `Machine.id`. Not saved.
     @ObservationIgnored var hostSeen: [String: Date] = [:]
+    /// When this run of the app started: how long sync has had to work before it counts as broken.
+    @ObservationIgnored let launchedAt = Date()
     /// This Mac's sessions as last published to the others; saved, so a restart does not republish.
     @ObservationIgnored var publishedHost: HostState?
     /// Where an update stands (`Updater.swift`), and the checked app waiting to be installed.
