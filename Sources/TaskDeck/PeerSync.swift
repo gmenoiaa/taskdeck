@@ -38,7 +38,8 @@ extension AppStore {
         guard saveBlocked == nil else { syncServerProblem = "This Mac is not saving its data, so it does not sync either."; return }
         guard syncSecret != nil else { syncServerProblem = "Set the pairing secret to sync."; return }
         guard let address = TailscaleAddress.current else {
-            syncServerProblem = "Tailscale is not connected on this Mac."
+            syncServerProblem = "Tailscale is not connected on this Mac. TaskDeck keeps looking and starts as soon as it is."
+            retrySyncSettings()
             return
         }
         let server = PeerServer(host: address, port: PeerClient.defaultPort,
@@ -57,13 +58,30 @@ extension AppStore {
             peerServer = server
             syncServerProblem = nil
         } catch {
-            syncServerProblem = "Could not listen on \(address): \(error.localizedDescription)"
+            syncServerProblem = "Could not listen on \(address): \(error.localizedDescription). Trying again shortly."
+            retrySyncSettings()
+            return
         }
         syncLoop = Task { @MainActor [weak self] in
             while !Task.isCancelled {
+                // Tailscale reconnected with another address, or went away: listen again.
+                if TailscaleAddress.current != address { self?.applySyncSettings(); return }
                 await self?.syncNow()
                 try? await Task.sleep(for: Self.syncEvery)
             }
+        }
+    }
+
+    static let syncRetryEvery: Duration = .seconds(15)
+
+    /// Tries the sync settings again shortly. A Mac that opens TaskDeck at login is often ahead of
+    /// Tailscale, and an always-on Mac has nobody to turn sync off and on again.
+    private func retrySyncSettings() {
+        syncLoop?.cancel()
+        syncLoop = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.syncRetryEvery)
+            guard !Task.isCancelled else { return }
+            self?.applySyncSettings()
         }
     }
 
