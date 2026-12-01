@@ -17,6 +17,15 @@ struct PeerStatus: Equatable {
 struct SyncWarning: Equatable {
     var title: String
     var reason: String
+    /// Each Mac not synced with, for the toolbar's balloon; empty when no other Mac is listed.
+    var stuck: [Stuck] = []
+
+    struct Stuck: Equatable {
+        var name: String
+        /// "since 14:05", or "since TaskDeck opened".
+        var since: String
+        var error: String?
+    }
 
     struct Peer {
         var name: String
@@ -46,7 +55,8 @@ struct SyncWarning: Equatable {
         let title = stuck.count == 1
             ? "Not syncing with \(AppStore.shortHostName(first.name)) \(when(first.lastSynced))"
             : "Not syncing with \(stuck.count) Macs"
-        return SyncWarning(title: title, reason: serverProblem ?? first.error ?? "No answer yet.")
+        return SyncWarning(title: title, reason: serverProblem ?? first.error ?? "No answer yet.",
+                           stuck: stuck.map { Stuck(name: AppStore.shortHostName($0.name), since: when($0.lastSynced), error: $0.error) })
     }
 }
 

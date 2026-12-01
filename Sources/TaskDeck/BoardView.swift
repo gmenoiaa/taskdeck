@@ -392,6 +392,18 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         }
     }
 
+    /// Sync has stopped: an orange circle of its own, drawn by `SyncWarningView`, so the toolbar's
+    /// shared glass is hidden around it.
+    @ToolbarContentBuilder
+    private var syncWarningItem: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) { SyncWarningView(compact: true) }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .navigation) { SyncWarningView(compact: true) }
+        }
+    }
+
     @ToolbarContentBuilder
     private var searchGap: some ToolbarContent {
         if #available(macOS 26.0, *) {
@@ -598,9 +610,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 }
             }
             pendingItem
-            ToolbarItem(placement: .navigation) {
-                SyncWarningView(compact: true)
-            }
+            syncWarningItem
             // A field of its own instead of the system search item: that one always sits last in the
             // toolbar and takes all the room left, and this one goes before the buttons at a fixed width.
             ToolbarItem(placement: .primaryAction) {

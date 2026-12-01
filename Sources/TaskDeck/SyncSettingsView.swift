@@ -1,29 +1,38 @@
 import SwiftUI
 import AppKit
 
-/// Sync has stopped going through: shown on the board and in the menu bar, and a click opens the
-/// Sync settings, where each Mac's own error is.
+/// Sync has stopped going through: shown on the board and in the menu bar. In the toolbar a click
+/// shows a balloon with each Mac's own error; in the menu bar it opens the Sync settings.
 struct SyncWarningView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openSettings) private var openSettings
-    /// The menu bar has room for the reason; the toolbar shows only an icon with it as the tooltip.
+    /// The menu bar has room for the reason; the toolbar shows only an icon, and the rest in a balloon.
     var compact = false
+    @State private var showDetails = false
 
     var body: some View {
         if let warning = store.syncWarning(now: store.now) {
             Button {
-                UserDefaults.standard.set("sync", forKey: "settingsTab")
-                NSApp.activate(ignoringOtherApps: true)
-                openSettings()
+                if compact { showDetails.toggle() } else { openSyncSettings() }
             } label: {
                 if compact {
-                    Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 4)
+                    // The plain arrows: the variant with an exclamation mark squeezes it unreadably
+                    // small at toolbar size. The red circle says it is a problem; system red, as for errors.
+                    let icon = Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.red)
+                    if #available(macOS 26.0, *) {
+                        // Drawn by hand, like "New task": a tinted button style in the toolbar comes out oversized.
+                        icon.frame(width: 36, height: 36)
+                            .glassEffect(.regular.tint(Color.red.opacity(0.3)).interactive(), in: .circle)
+                            .contentShape(Circle())
+                    } else {
+                        icon.padding(.horizontal, 4)
+                    }
                 } else {
                     VStack(alignment: .leading, spacing: 2) {
                         Label(warning.title, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.red)
                         Text(warning.reason).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     }
@@ -32,9 +41,52 @@ struct SyncWarningView: View {
                 }
             }
             .buttonStyle(.plain)
-            .help("\(warning.title). \(warning.reason) Click for the Sync settings.")
+            .help(compact ? warning.title : "\(warning.title). \(warning.reason) Click for the Sync settings.")
             .accessibilityLabel(warning.title)
+            .popover(isPresented: $showDetails, arrowEdge: .bottom) {
+                details(warning)
+            }
         }
+    }
+
+    private func details(_ warning: SyncWarning) -> some View {
+        let syncing = store.peerStatus.values.contains { $0.syncing }
+        return VStack(alignment: .leading, spacing: 10) {
+            Label(warning.title, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                .font(.headline).foregroundStyle(.red)
+            if warning.stuck.count > 1 {
+                ForEach(warning.stuck, id: \.name) { mac in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(mac.name), \(mac.since)").font(.callout.weight(.medium))
+                        Text(mac.error ?? "No answer yet.").font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else {
+                Text(warning.reason).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Changes made on this Mac are sent once sync goes through again.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if syncing { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Sync Settings…") { showDetails = false; openSyncSettings() }
+                Button("Sync Now") { Task { await store.syncNow() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(syncing || store.syncPeers.isEmpty)
+            }
+        }
+        .textSelection(.enabled)
+        .padding(14)
+        .frame(width: 340)
+    }
+
+    private func openSyncSettings() {
+        UserDefaults.standard.set("sync", forKey: "settingsTab")
+        NSApp.activate(ignoringOtherApps: true)
+        openSettings()
     }
 }
 
