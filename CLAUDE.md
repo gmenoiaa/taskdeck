@@ -127,6 +127,13 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `--settings` SessionStart hook that writes `export GH_TOKEN="$(gh auth token --user …)"` to the
   session's env file: the command, never the token, since that file stays on disk world-readable.
 - Secrets go in the Keychain (service `local.taskdeck`), never in `data.json` or the repository.
+- Keys cross to another Mac only through `KeyShare.swift`, and only with "Share keys" on (per Mac,
+  `UserDefaults`): a Mac names the accounts it lacks (`PeerMessage.wantsKeys`), the other answers
+  with those values sealed for it (`PeerMessage.keys`, ChaCha20-Poly1305 with a key derived from
+  the pairing secret and both machine ids). Never put a key in the synced records, `mergeIn` or
+  `data.json`. A key already set is never replaced, and one the user cleared (`keysKeptEmpty`) is
+  not asked for. `KeyShare.shareable` is the allowlist, checked on both sides; a new key the user
+  wants on every Mac goes there. The pairing secret never does.
 - Every notification goes through `Notifier.send(kind:…)`: a banner on this Mac, and the same text
   to each `NotificationChannel` (`NotificationChannels.swift`) that is on and takes that kind
   (`NotificationSettings.channels`). A new service is one type in `Notifier.channels`; its keys go
