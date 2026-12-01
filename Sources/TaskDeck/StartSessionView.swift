@@ -144,6 +144,8 @@ struct StartSessionView: View {
                         Text("Type it as owner/name, or paste its github.com address.")
                             .font(.caption).foregroundStyle(.red)
                     }
+                    GitHubRepositoryList(account: githubAccount, typed: $cloneSource, runnerLabel: runner.label,
+                                         added: repos) { repoId = $0.id }
                 } else if repoId == Self.folder {
                     TextField("Folder name", text: $folderName)
                         .help("An empty folder is created and added to \(runner.label).")
@@ -446,6 +448,105 @@ struct SpaceRepositories: View {
                     if on { if !selection.contains(id) { selection.append(id) } }
                     else { selection.removeAll { $0 == id } }
                 })
+    }
+}
+
+/// The GitHub repositories an account can clone, filtered by what is typed in the clone field.
+/// Choosing one fills the field; one the runner already has is chosen in the picker instead of
+/// being cloned a second time.
+struct GitHubRepositoryList: View {
+    /// The `gh` account; empty for gh's active one.
+    let account: String
+    @Binding var typed: String
+    let runnerLabel: String
+    /// The runner's repositories, matched by their GitHub slug.
+    let added: [SessionRepo]
+    let choose: (SessionRepo) -> Void
+
+    @State private var slugs: [String] = []
+    @State private var failure: String?
+    @State private var loaded = false
+
+    /// Lists already fetched this run of the app, by account, so the sheet opens with them at once.
+    /// They are fetched again in the background each time, since repositories come and go.
+    @MainActor private static var cache: [String: [String]] = [:]
+
+    private var query: String {
+        GitHub.slug(typed) ?? typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var shown: [String] {
+        let query = query
+        return query.isEmpty ? slugs : slugs.filter { $0.localizedCaseInsensitiveContains(query) }
+    }
+    private func existing(_ slug: String) -> SessionRepo? {
+        added.first { $0.slug?.caseInsensitiveCompare(slug) == .orderedSame }
+    }
+    private var whose: String { account.isEmpty ? "gh's active account" : account }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let failure, slugs.isEmpty {
+                Text("Could not list the repositories of \(whose): \(failure)")
+                    .font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            } else if !loaded, slugs.isEmpty {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Listing the repositories of \(whose)…").font(.caption).foregroundStyle(.secondary)
+                }
+            } else if shown.isEmpty {
+                Text(slugs.isEmpty ? "\(whose) has no repositories to clone." : "None of the repositories of \(whose) match. Type owner/name to clone another one.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(shown, id: \.self) { slug in row(slug) }
+                    }
+                }
+                .frame(height: 140)
+                Text("\(shown.count) of \(slugs.count) repositories of \(whose), most recently pushed first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: account) { await load() }
+    }
+
+    private func row(_ slug: String) -> some View {
+        let inRunner = existing(slug)
+        let chosen = GitHub.slug(typed)?.caseInsensitiveCompare(slug) == .orderedSame
+        return Button {
+            if let inRunner { choose(inRunner) } else { typed = slug }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").opacity(chosen ? 1 : 0).font(.caption.weight(.semibold))
+                Text(slug).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                if inRunner != nil {
+                    Text("In \(runnerLabel)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 3).padding(.horizontal, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(inRunner != nil ? "\(runnerLabel) already has it: choose it instead of cloning it again." : "Clone \(slug).")
+    }
+
+    private func load() async {
+        failure = nil
+        slugs = Self.cache[account] ?? []
+        loaded = !slugs.isEmpty
+        let account = account
+        do {
+            let fetched = try await GitHub.repositories(account: account)
+            // The account may have changed while gh was answering.
+            guard account == self.account else { return }
+            Self.cache[account] = fetched
+            slugs = fetched
+        } catch {
+            guard account == self.account else { return }
+            failure = error.localizedDescription
+        }
+        loaded = true
     }
 }
 

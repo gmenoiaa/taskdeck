@@ -124,6 +124,38 @@ enum GitHub {
         return path
     }
 
+    /// The repositories `account` can clone as "owner/name": its own, those shared with it and its
+    /// organisations', most recently pushed first, archived ones left out. `account` empty means
+    /// gh's active account.
+    static func repositories(account: String?) async throws -> [String] {
+        guard let gh = executable else {
+            throw ToolFailure.failed("The gh command was not found. Install it with “brew install gh”.")
+        }
+        // GraphQL: the REST list takes several times longer for an account in large organisations.
+        // Both affiliation arguments are needed, or organisation repositories are missed.
+        let query = """
+            query($endCursor: String) { viewer { repositories(first: 100, after: $endCursor, isArchived: false, \
+            affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], \
+            ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], \
+            orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { nameWithOwner } pageInfo { hasNextPage endCursor } } } }
+            """
+        let args = ["api", "graphql", "--paginate", "-f", "query=\(query)",
+                    "--jq", ".data.viewer.repositories.nodes[].nameWithOwner"]
+        guard let reply = await run(gh, args, account: account, timeout: 120) else {
+            throw ToolFailure.failed("gh could not be started.")
+        }
+        guard reply.status == 0 else {
+            if reply.status == 9, let account, !account.isEmpty {
+                throw ToolFailure.failed("gh has no token for \(account). Run “gh auth login” in a terminal.")
+            }
+            throw ToolFailure.failed(Shell.message(reply, tool: "gh"))
+        }
+        var seen = Set<String>()
+        return (String(data: reply.out, encoding: .utf8) ?? "")
+            .split(whereSeparator: \.isNewline).map(String.init)
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
     /// Fetches a pull request's head into the repository at `path`, so a worktree can start from
     /// the code under review. Returns the ref to base the worktree on. The ref is a remote-tracking
     /// one of its own, so no local branch is made or moved.
