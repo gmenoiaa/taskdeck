@@ -23,6 +23,9 @@ struct BoardView: View {
     @State private var filters: Set<BoardFilter> = []
     /// Only the cards of this goal. Not kept between launches, like the other filters.
     @State private var goalFilter: UUID?
+    /// How lanes are ordered. Kept between launches and per Mac: it is a way of looking, not data.
+    @AppStorage("boardSort") private var sortRaw = BoardSort.priority.rawValue
+    private var sort: BoardSort { BoardSort(rawValue: sortRaw) ?? .priority }
     @FocusState private var searching: Bool
     /// The card the keyboard acts on. Nil until an arrow key or a click picks one.
     @State private var selected: UUID?
@@ -133,6 +136,25 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         .help(filterHelp)
     }
 
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort lanes by", selection: $sortRaw) {
+                ForEach(BoardSort.allCases) { item in
+                    Text(item.label).tag(item.rawValue)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .foregroundStyle(sort == .priority ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.accent))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(sort == .priority ? "Sort lanes (now by priority)"
+              : "Lanes sorted by \(sort.label.lowercased()). Dragging moves a card to a lane but keeps its priority.")
+    }
+
     private var filtering: Bool { !filters.isEmpty || goalFilter != nil }
 
     private var filterHelp: String {
@@ -182,7 +204,12 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
 
     /// The cards on screen, lane by lane, as filtered by space and search, archived ones last.
     private var lanes: [(column: BoardColumn, tasks: [TaskItem])] {
-        store.columns.map { ($0, store.tasks(in: $0.id, project: filter).filter(matches) + archivedMatches(in: $0.id)) }
+        store.columns.map { ($0, laneTasks($0.id) + archivedMatches(in: $0.id)) }
+    }
+
+    /// A lane's cards on the board, filtered and in the order picked.
+    private func laneTasks(_ columnId: String) -> [TaskItem] {
+        sort.apply(store.tasks(in: columnId, project: filter).filter(matches)) { store.project($0)?.name }
     }
 
     /// Archived tasks are off the board, but a search looks for them too: finding an old ticket
@@ -245,6 +272,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         if flags == .command {
             // Reordering is for the board's own cards; an archived one is restored from its menu.
             guard !task.archived else { return false }
+            // Moving up or down only means something in the priority order, which a sort hides.
+            if sort != .priority, [125, 126].contains(event.keyCode) { NSSound.beep(); return true }
             switch event.keyCode {
             case 126: if row > 0 { store.place(task.id, before: cards[row - 1].id, in: task.status) }
             case 125: if row < cards.count - 1 {
@@ -492,8 +521,9 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                             ForEach(store.columns) { column in
                                 ColumnView(
                                     column: column,
-                                    tasks: store.tasks(in: column.id, project: filter).filter(matches),
+                                    tasks: laneTasks(column.id),
                                     archived: archivedMatches(in: column.id),
+                                    reorderable: sort == .priority,
                                     selected: selected,
                                     onSelect: { selected = $0.id },
                                     onEdit: { editing = $0 },
@@ -628,10 +658,11 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                             .buttonStyle(.plain).foregroundStyle(.secondary)
                             .help("Clear the search")
                     }
+                    sortMenu
                     filterMenu
                 }
                 .padding(.horizontal, 10)
-                .frame(width: 210)
+                .frame(width: 232)
             }
             // Keeps the search field a pill of its own: without it the buttons that follow share its glass.
             searchGap
@@ -789,6 +820,67 @@ enum BoardFilter: String, CaseIterable, Identifiable {
         case .session: return "Has an agent session"
         case .noEstimate: return "No estimate"
         case .due: return "Due within a week or overdue"
+        }
+    }
+}
+
+/// How the cards in each lane are ordered. Only the view changes: the manual order (`order`) is
+/// kept as it is, so going back to Priority finds every card where it was left.
+enum BoardSort: String, CaseIterable, Identifiable {
+    case priority, space, project, number
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .priority: return "Priority"
+        case .space: return "Space"
+        case .project: return "Project"
+        case .number: return "Number"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .priority: return "The order you set by dragging cards"
+        case .space: return "By space, then priority"
+        case .project: return "By the ticket's project or repository, then priority"
+        case .number: return "By ticket number, lowest first"
+        }
+    }
+
+    /// Cards in the same group keep their priority between them; cards without what is sorted on
+    /// (no space, no ticket) go last.
+    func apply(_ tasks: [TaskItem], spaceName: (UUID?) -> String?) -> [TaskItem] {
+        func byText(_ key: (TaskItem) -> String?) -> [TaskItem] {
+            let keys = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, key($0)) })
+            return tasks.sorted { a, b in
+                switch (keys[a.id] ?? nil, keys[b.id] ?? nil) {
+                case let (x?, y?):
+                    let c = x.localizedStandardCompare(y)
+                    return c == .orderedSame ? a.order < b.order : c == .orderedAscending
+                case (.some, nil): return true
+                case (nil, .some): return false
+                case (nil, nil): return a.order < b.order
+                }
+            }
+        }
+        switch self {
+        case .priority:
+            return tasks.sorted { $0.order < $1.order }
+        case .space:
+            return byText { spaceName($0.projectId) }
+        case .project:
+            // A Redmine ticket is a bare number: its space stands in for the project it is in.
+            return byText { $0.ref.isEmpty ? nil : ($0.refProject ?? spaceName($0.projectId) ?? "") }
+        case .number:
+            return tasks.sorted { a, b in
+                switch (a.refNumber, b.refNumber) {
+                case let (x?, y?): return x == y ? a.order < b.order : x < y
+                case (.some, nil): return true
+                case (nil, .some): return false
+                case (nil, nil): return a.order < b.order
+                }
+            }
         }
     }
 }
@@ -1206,6 +1298,9 @@ struct ColumnView: View {
     let tasks: [TaskItem]
     /// Archived tasks that match the search, shown under the lane's cards.
     var archived: [TaskItem] = []
+    /// False while the board is sorted by something other than priority: a card dropped among
+    /// others then only changes lane, since where it lands says nothing about its priority.
+    var reorderable = true
     var selected: UUID? = nil
     var onSelect: (TaskItem) -> Void = { _ in }
     let onEdit: (TaskItem) -> Void
@@ -1261,10 +1356,12 @@ struct ColumnView: View {
                                 guard let raw = items.first else { return false }
                                 if store.takeDrop(raw) { return true }
                                 guard let id = UUID(uuidString: raw) else { return false }
-                                store.place(id, before: task.id, in: column.id)
+                                if reorderable { store.place(id, before: task.id, in: column.id) } else { store.move(id, to: column.id) }
                                 return true
                             } isTargeted: { over in
-                                if over { dropAbove = task.id } else if dropAbove == task.id { dropAbove = nil }
+                                if over, reorderable { dropAbove = task.id } else if dropAbove == task.id { dropAbove = nil }
+                                // The lane lights up instead, as for a drop anywhere else in it.
+                                if !reorderable { targeted = over }
                             }
                     }
                     // Room under the last card to drop a task at the end of the lane.
@@ -1278,9 +1375,12 @@ struct ColumnView: View {
                             guard let raw = items.first else { return false }
                                 if store.takeDrop(raw) { return true }
                                 guard let id = UUID(uuidString: raw) else { return false }
-                            store.place(id, before: nil, in: column.id)
+                            if reorderable { store.place(id, before: nil, in: column.id) } else { store.move(id, to: column.id) }
                             return true
-                        } isTargeted: { dropAtEnd = $0 }
+                        } isTargeted: { over in
+                            dropAtEnd = over && reorderable
+                            if !reorderable { targeted = over }
+                        }
                     // No drop targets here: a card dropped among archived ones would land on the board anyway.
                     if !archived.isEmpty {
                         Label("Archived (\(archived.count))", systemImage: "archivebox")
