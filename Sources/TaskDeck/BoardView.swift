@@ -361,12 +361,12 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         return pending >= 60 ? pending : 0
     }
 
-    /// "Time to push": a pale orange button of its own before the gray group, there only while there is
+    /// "Time to push": a pale orange button of its own right after "Today", there only while there is
     /// time to log. The toolbar item itself always exists; its content comes and goes.
     @ToolbarContentBuilder
     private var pendingItem: some ToolbarContent {
         if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .navigation) {
                 if pendingSeconds > 0 {
                     Button { showPending = true } label: {
                         // Drawn by hand, like "New task": a tinted button style in the toolbar comes out oversized.
@@ -382,7 +382,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             }
             .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .navigation) {
                 if pendingSeconds > 0 {
                     Button { showPending = true } label: { pendingLabel }
                         .help("Time to push: tracked time that is not on Redmine yet (⌘L)")
@@ -597,6 +597,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                     TodayBreakdown().environment(store)
                 }
             }
+            pendingItem
             ToolbarItem(placement: .navigation) {
                 SyncWarningView(compact: true)
             }
@@ -622,10 +623,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 .padding(.horizontal, 10)
                 .frame(width: 210)
             }
-            // Keeps the search field a pill of its own. Without it the buttons that follow share
-            // its glass whenever there is no time-to-push button in between.
+            // Keeps the search field a pill of its own: without it the buttons that follow share its glass.
             searchGap
-            pendingItem
             ToolbarItemGroup(placement: .primaryAction) {
                 let waiting = store.waitingItems.count
                 Button { showWaiting.toggle() } label: {
