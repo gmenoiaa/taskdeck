@@ -27,6 +27,9 @@ struct AgentSession: Identifiable, Codable, Hashable {
     /// `Machine.id` of the Mac that runs it, for a session another Mac published; nil for this
     /// Mac's own, which is every session saved here.
     var host: String?
+    /// The `SessionRequest.id` this session was started for, so a request that a merge brings
+    /// back is not started a second time. Only on the Mac that started it.
+    var request: UUID?
 
     var runnerId: String { runner ?? OrcaRunner.id }
     /// Runs on another Mac: shown from its published status, never opened, stopped or removed from here.

@@ -32,6 +32,10 @@ struct StartSessionView: View {
     @State private var loading = true
     @State private var starting = false
     @State private var error: String?
+    /// The `Machine.id` of the Mac that starts the session. Another Mac gets a `SessionRequest`.
+    @State private var host = Machine.id
+    /// On another Mac: a `PublishedRepo.key`, or `Self.clone`.
+    @State private var remoteRepo = ""
 
     /// Picker choices that make a repository instead of naming one. No runner's ids start with "+".
     private static let clone = "+clone"
@@ -92,8 +96,24 @@ struct StartSessionView: View {
         if case .success = destination { return true }
         return false
     }
+    private var isRemote: Bool { host != Machine.id }
+    private var remoteRunners: [PublishedRunner] { store.publishedRunners(of: host) }
+    private var remoteRunner: PublishedRunner? { remoteRunners.first { $0.id == runnerId } }
+    /// The other Mac's repositories as this Mac's lookups know them (`PublishedRepo.sessionRepo`).
+    private var remoteRepos: [SessionRepo] { (remoteRunner?.repos ?? []).map { $0.sessionRepo(runner: runnerId) } }
+    /// The same build runs there, so its runner can do what this Mac's of the same id can.
+    private var remoteCanClone: Bool { Runners.find(runnerId)?.capabilities.contains(.addRepository) ?? false }
+    private var runnerLabel: String { isRemote ? remoteRunner?.label ?? runner.label : runner.label }
+    private var remoteReady: Bool {
+        guard let remoteRunner, remoteRunner.agents.contains(agent) else { return false }
+        return remoteRepo == Self.clone ? cloneSlug != nil : remoteRepos.contains { $0.id == remoteRepo }
+    }
     private var canStart: Bool {
-        !starting && hasRepository && !homeMissing
+        if isRemote {
+            return !starting && remoteReady && !name.trimmingCharacters(in: .whitespaces).isEmpty
+                && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return !starting && hasRepository && !homeMissing
             && !name.trimmingCharacters(in: .whitespaces).isEmpty
             && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -101,7 +121,8 @@ struct StartSessionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Start session in \(runner.label)").font(.title3.weight(.semibold))
+                Text("Start session in \(runnerLabel)" + (isRemote ? " on \(store.hostName(host))" : ""))
+                    .font(.title3.weight(.semibold))
                 if let task {
                     Text("\(task.displayRef) \(task.title)").foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -110,6 +131,51 @@ struct StartSessionView: View {
             Divider()
 
             Form {
+                RunOnPicker(host: $host)
+                    .onChange(of: host) { Task { await hostChanged() } }
+                if isRemote {
+                    remoteFields
+                } else {
+                    localFields
+                }
+                TextField("Worktree name", text: $name)
+                    .help("\(runnerLabel) creates a new checkout with this name. Its branch name is based on it.")
+                Section("First message to the agent") {
+                    TextEditor(text: $prompt)
+                        .font(.callout.monospaced())
+                        .frame(minHeight: 220)
+                    Text("Read it before you start: the ticket text was written by other people, and the agent can run commands in the repository. Your private notes are not included.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red).textSelection(.enabled)
+                }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack {
+                    if starting {
+                        ProgressView().controlSize(.small)
+                        Text(progress).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Start") { Task { await start() } }
+                        .keyboardShortcut(.defaultAction)
+                        .primaryGlass()
+                        .disabled(!canStart)
+                }
+                .actionBar()
+            }
+        }
+        .frame(width: 600, height: 640)
+        .task { await prepare() }
+    }
+
+    /// What only this Mac can fill in: its repositories and folders, its Claude homes.
+    @ViewBuilder private var localFields: some View {
                 if Runners.hasChoice {
                     Picker("Run in", selection: $runnerId) {
                         ForEach(Runners.all, id: \.id) { Text($0.label).tag($0.id) }
@@ -187,40 +253,50 @@ struct StartSessionView: View {
                     }
                 }
                 GitHubAccountPicker(selection: $githubAccount)
-                TextField("Worktree name", text: $name)
-                    .help("\(runner.label) creates a new checkout with this name. Its branch name is based on it.")
-                Section("First message to the agent") {
-                    TextEditor(text: $prompt)
-                        .font(.callout.monospaced())
-                        .frame(minHeight: 220)
-                    Text("Read it before you start: the ticket text was written by other people, and the agent can run commands in the repository. Your private notes are not included.")
-                        .font(.caption).foregroundStyle(.secondary)
+    }
+
+    /// Another Mac's runners, agents and repositories, as it published them. Its folders and
+    /// Claude homes are its own, so they are not asked for here.
+    @ViewBuilder private var remoteFields: some View {
+        if remoteRunners.isEmpty {
+            Text("\(store.hostName(host)) has published no runner.").font(.caption).foregroundStyle(.red)
+        }
+        if remoteRunners.count > 1 {
+            Picker("Run in", selection: $runnerId) {
+                ForEach(remoteRunners, id: \.id) { Text($0.label).tag($0.id) }
+            }
+            .onChange(of: runnerId) { remoteRunnerChanged() }
+        }
+        Picker("Repository", selection: $remoteRepo) {
+            if remoteRepo.isEmpty { Text("Choose…").tag("") }
+            let own = project.map { p in remoteRepos.filter(p.owns) } ?? []
+            if own.isEmpty {
+                ForEach(remoteRepos) { Text($0.name).tag($0.id) }
+            } else {
+                Section(project?.name ?? "This space") {
+                    ForEach(own) { Text($0.name).tag($0.id) }
                 }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red).textSelection(.enabled)
+                Section("Other repositories") {
+                    ForEach(remoteRepos.filter { r in !own.contains(r) }) { Text($0.name).tag($0.id) }
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack {
-                    if starting {
-                        ProgressView().controlSize(.small)
-                        Text(progress).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button("Start") { Task { await start() } }
-                        .keyboardShortcut(.defaultAction)
-                        .primaryGlass()
-                        .disabled(!canStart)
-                }
-                .actionBar()
+            if remoteCanClone {
+                Divider()
+                Text("Clone from GitHub…").tag(Self.clone)
             }
         }
-        .frame(width: 600, height: 640)
-        .task { await prepare() }
+        if remoteRepo == Self.clone {
+            TextField("GitHub repository", text: $cloneSource, prompt: Text("owner/name or its address"))
+                .help("\(store.hostName(host)) clones it with gh, as the space's GitHub account there, and adds it to \(runnerLabel).")
+            if !cloneSource.trimmingCharacters(in: .whitespaces).isEmpty, cloneSlug == nil {
+                Text("Type it as owner/name, or paste its github.com address.")
+                    .font(.caption).foregroundStyle(.red)
+            }
+        }
+        Picker("Agent", selection: $agent) {
+            if !(remoteRunner?.agents.contains(agent) ?? false) { Text("Choose…").tag(agent) }
+            ForEach(remoteRunner?.agents ?? [], id: \.self) { Text(AgentKind.label($0)).tag($0) }
+        }
     }
 
     private func prepare() async {
@@ -236,8 +312,51 @@ struct StartSessionView: View {
         await loadRepos()
     }
 
+    /// Another Mac has other runners and repositories; this Mac's are listed again on the way back.
+    private func hostChanged() async {
+        error = nil
+        if isRemote {
+            let wanted = store.runner(for: project).id
+            runnerId = remoteRunners.contains { $0.id == wanted } ? wanted : remoteRunners.first?.id ?? ""
+            remoteRunnerChanged()
+        } else {
+            runnerId = store.runner(for: project).id
+            agent = store.agent(for: project, runner: runner).id
+            await loadRepos()
+        }
+    }
+
+    /// The space's agent where that runner has it, and the repository the ticket names, when it
+    /// names one.
+    private func remoteRunnerChanged() {
+        guard isRemote else { return }
+        let agents = remoteRunner?.agents ?? []
+        let wanted = project?.sessionAgent ?? store.sessionAgent
+        agent = agents.contains(wanted) ? wanted : agents.first ?? ""
+        let own = project.map { p in remoteRepos.filter(p.owns) } ?? []
+        if let task, let guess = Sessions.inferRepository(task: task, detail: detail, among: own.isEmpty ? remoteRepos : own) {
+            remoteRepo = guess.id
+        } else {
+            remoteRepo = ""
+        }
+    }
+
+    /// Leaves the session for the other Mac to start; the card says how it goes from there.
+    private func requestRemote(_ task: TaskItem) {
+        let published = remoteRunner?.repos.first { $0.key == remoteRepo }
+        let slug = remoteRepo == Self.clone ? cloneSlug : published?.slug
+        let repoName = remoteRepo == Self.clone ? String(slug?.split(separator: "/").last ?? "") : published?.name ?? ""
+        let comment = [task.displayRef, task.title].filter { !$0.isEmpty }.joined(separator: " ")
+        store.requestStart(SessionRequest(
+            host: host, runner: runnerId, agent: agent, repoName: repoName, repoSlug: slug,
+            clone: remoteRepo == Self.clone, name: name.trimmingCharacters(in: .whitespaces),
+            prompt: prompt, comment: comment), for: task.id)
+        dismiss()
+    }
+
     /// Another runner has other repositories, and maybe other agents.
     private func runnerChanged() async {
+        guard !isRemote else { return }
         repoId = ""
         if !runner.agents.contains(where: { $0.id == agent }) { agent = store.agent(for: project, runner: runner).id }
         await loadRepos()
@@ -267,6 +386,7 @@ struct StartSessionView: View {
 
     private func start() async {
         guard let task else { return }
+        if isRemote { return requestRemote(task) }
         starting = true
         error = nil
         defer { starting = false }

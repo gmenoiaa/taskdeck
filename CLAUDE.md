@@ -102,6 +102,12 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   sync reply listed `PeerFeature.attach`: an older build given `attach` would start the whole app. A queued task carries
   `runOn`, set when it enters the queue; only that Mac's queue starts it. `TASKDECK_MACHINE_ID`
   gives a test peer on the same Mac its own identity.
+- The Start session and review sheets can start a session on another Mac (`RemoteStart.swift`):
+  the task carries a `SessionRequest` (names, slug, prompt text; never a path, home or command),
+  and only the Mac it names starts it, with its own settings for the space, then clears it. The
+  session it starts keeps the request id (`AgentSession.request`), so a request a merge brings back
+  is not started twice. Each Mac publishes its runners, agents and repository names in its host
+  record (`HostState.runners`); a Mac without that list is not offered.
 - `swift test` runs the tests in `Tests/TaskDeckTests`.
 - The user sees "spaces"; in code and in `data.json` a space is still a `Project` (`projects`,
   `projectId`). Keep the old names in code so existing files load, and write "space" in UI text.
