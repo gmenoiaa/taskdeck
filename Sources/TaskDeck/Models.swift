@@ -418,6 +418,20 @@ struct TaskItem: Identifiable, Codable, Hashable {
         guard !ref.isEmpty else { return "" }
         return ref.allSatisfy(\.isNumber) ? "#\(ref)" : ref
     }
+
+    /// The tracker project or repository in the ref: "unify" in "unify#13143", "WEBSITE" in
+    /// "WEBSITE-31803". Nil for a bare number (a Redmine ticket names no project) or no ticket.
+    var refProject: String? {
+        let number = ref.reversed().prefix(while: \.isNumber).count
+        guard number > 0, number < ref.count else { return nil }
+        let head = ref.dropLast(number)
+        guard let last = head.last, last == "#" || last == "-" else { return nil }
+        let name = head.dropLast()
+        return name.isEmpty ? nil : String(name)
+    }
+
+    /// The ticket's number, the digits the ref ends with.
+    var refNumber: Int? { Int(String(ref.reversed().prefix(while: \.isNumber).reversed())) }
 }
 
 enum GoalStatus: String, Codable, CaseIterable, Identifiable {
