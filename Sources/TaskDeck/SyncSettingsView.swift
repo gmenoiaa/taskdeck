@@ -66,7 +66,7 @@ struct SyncSettings: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Text("Tasks, spaces, goals, standup notes, columns and the settings that follow you are kept the same on every Mac. Each Mac keeps its own repositories, Claude homes, GitHub accounts, agent sessions and window layout. Keys and tokens never leave the Keychain. Both Macs must be awake with TaskDeck open; changes made while apart sync when they meet again.")
+                Text("Tasks, spaces, goals, standup notes, columns and the settings that follow you are kept the same on every Mac. Each Mac keeps its own repositories, Claude homes, GitHub accounts, agent sessions and window layout. Keys and tokens leave this Mac only if Share Keys is on below. Both Macs must be awake with TaskDeck open; changes made while apart sync when they meet again.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if store.syncEnabled, store.knownHosts.count > 1 {
@@ -119,6 +119,7 @@ struct SyncSettings: View {
                 Text("The name the other Mac has in Tailscale. This Mac syncs with them every two minutes and a few seconds after each change. A Mac that can only be reached, not reach out (one shared into another tailnet), still gets everything when this one syncs.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            KeysSection()
             if store.syncEnabled {
                 Section("Opening sessions from another Mac") {
                     RemoteLoginRow()
@@ -150,6 +151,70 @@ struct SyncSettings: View {
         newPeer = ""
         store.save()
         Task { await store.syncNow() }
+    }
+}
+
+/// Sharing keys with the other Macs (`KeyShare`): on or off, what came in, and the keys cleared
+/// here that are not filled in again.
+private struct KeysSection: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage(KeyShare.enabledDefault) private var enabled = false
+    @State private var keptEmpty: [String] = []
+
+    var body: some View {
+        Section("Keys") {
+            Toggle("Share keys with my other Macs", isOn: $enabled)
+                .onChange(of: enabled) { _, on in
+                    if on { Task { await store.syncNow() } }
+                }
+            if enabled {
+                if let arrival = store.keysArrived {
+                    Label("Filled in from \(AppStore.shortHostName(arrival.from)) at \(arrival.at.formatted(date: .omitted, time: .shortened)): "
+                          + arrival.accounts.map { KeyShare.label($0, spaces: store.projects) }.joined(separator: ", "),
+                          systemImage: "key")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(tooOld, id: \.self) { name in
+                    Label("\(AppStore.shortHostName(name))’s TaskDeck is too old to share keys. Update it first.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                if !keptEmpty.isEmpty {
+                    HStack(alignment: .top) {
+                        Text("Cleared here, so not filled in: " + keptEmpty.map { KeyShare.label($0, spaces: store.projects) }.joined(separator: ", "))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Fill In from Other Macs") {
+                            KeyShare.keptEmpty = []
+                            keptEmpty = []
+                            Task { await store.syncNow() }
+                        }
+                        .tint(nil)
+                    }
+                }
+            }
+            Text("When this is on, this Mac asks your other Macs for the keys it lacks and gives them the ones they lack: each space’s tracker key, the Claude API key and the Pushover keys. They go only to Macs with the same pairing secret, encrypted with it, and are written straight to the Keychain. A key already set is never replaced, and a key you clear here is not filled in again. The pairing secret, GitHub accounts and Claude Code logins stay on each Mac. Anyone with the pairing secret on your tailnet could ask for these keys, so keep it private. Turn it on on each Mac that should take part.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear(perform: loadKeptEmpty)
+        .onChange(of: store.keysArrived) { loadKeptEmpty() }
+    }
+
+    /// The other Macs that answered but cannot share keys.
+    private var tooOld: [String] {
+        store.syncPeers.compactMap { peer in
+            guard let status = store.peerStatus[peer], status.lastSynced != nil, let name = status.name,
+                  !status.features.contains(PeerFeature.keys) else { return nil }
+            return name
+        }
+    }
+
+    /// Only the ones that still mean something here: a deleted space's mark is left out.
+    private func loadKeptEmpty() {
+        let shareable = KeyShare.shareable(spaces: store.projects)
+        keptEmpty = KeyShare.keptEmpty.filter(shareable.contains).sorted()
     }
 }
 

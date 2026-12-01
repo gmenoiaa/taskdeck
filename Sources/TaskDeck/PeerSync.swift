@@ -11,6 +11,8 @@ struct PeerStatus: Equatable {
     /// The other Mac's `Machine.id` and what it can do (`PeerFeature`), once it answered.
     var machine: String?
     var features: [String] = []
+    /// The keys the other Mac said it lacks in its last answer, given in the next request.
+    var wantsKeys: [String] = []
 }
 
 /// Sync has not gone through for a while: what the board and the menu bar say about it.
@@ -158,30 +160,80 @@ extension AppStore {
     /// shows why; the next round tries again.
     func syncNow() async {
         guard syncEnabled, saveBlocked == nil, let secret = syncSecret else { return }
-        for peer in syncPeers {
-            var status = peerStatus[peer] ?? PeerStatus()
-            guard !status.syncing else { continue }
-            status.syncing = true
-            peerStatus[peer] = status
-            do {
-                let message = PeerMessage(schema: SyncSchema.current, machine: Machine.id, name: machineName,
-                                          document: currentDocument())
-                let reply = try await PeerClient.send(message, to: peer, secret: secret)
-                try check(reply)
-                hostSeen[reply.machine] = Date()
-                if let theirs = reply.document { try mergeIn(theirs) }
-                status.name = reply.name
-                status.schema = reply.schema
-                status.machine = reply.machine
-                status.features = reply.features ?? []
-                status.lastSynced = Date()
-                status.error = nil
-            } catch {
-                status.error = error.localizedDescription
-            }
-            status.syncing = false
-            peerStatus[peer] = status
+        var again: [String] = []
+        for peer in syncPeers where await sync(with: peer, secret: secret) {
+            again.append(peer)
         }
+        // The other Mac lacks keys this one has: give them now rather than in two minutes. Once
+        // only: its next answer no longer asks for what it got.
+        for peer in again { _ = await sync(with: peer, secret: secret) }
+    }
+
+    /// One round trip with one Mac. True when its answer asked for keys this Mac can give.
+    private func sync(with peer: String, secret: String) async -> Bool {
+        var status = peerStatus[peer] ?? PeerStatus()
+        guard !status.syncing else { return false }
+        status.syncing = true
+        peerStatus[peer] = status
+        var owesKeys = false
+        do {
+            var message = PeerMessage(schema: SyncSchema.current, machine: Machine.id, name: machineName,
+                                      document: currentDocument())
+            if KeyShare.enabled {
+                message.wantsKeys = missingKeys()
+                // Sealed for the Mac that answered last time; the first sync with a Mac cannot
+                // carry any, since its id is not known yet.
+                if let machine = status.machine {
+                    message.keys = sealedKeys(asked: status.wantsKeys, for: machine, secret: secret)
+                }
+            }
+            let reply = try await PeerClient.send(message, to: peer, secret: secret)
+            try check(reply)
+            hostSeen[reply.machine] = Date()
+            if let theirs = reply.document { try mergeIn(theirs) }
+            status.name = reply.name
+            status.schema = reply.schema
+            status.machine = reply.machine
+            status.features = reply.features ?? []
+            status.wantsKeys = reply.wantsKeys ?? []
+            status.lastSynced = Date()
+            status.error = nil
+            if KeyShare.enabled {
+                if let sealed = reply.keys {
+                    acceptKeys(sealed, from: reply.machine, name: reply.name, secret: secret)
+                }
+                owesKeys = !KeyShare.giving(asked: status.wantsKeys, shareable: KeyShare.shareable(spaces: projects),
+                                            store: SystemKeyStore()).isEmpty
+            }
+        } catch {
+            status.error = error.localizedDescription
+        }
+        status.syncing = false
+        peerStatus[peer] = status
+        return owesKeys
+    }
+
+    // MARK: Keys (`KeyShare`)
+
+    private func missingKeys() -> [String] {
+        KeyShare.missing(shareable: KeyShare.shareable(spaces: projects), keptEmpty: KeyShare.keptEmpty, store: SystemKeyStore())
+    }
+
+    /// The keys asked for that this Mac has, sealed for `machine`; nil when there are none.
+    private func sealedKeys(asked: [String]?, for machine: String, secret: String) -> Data? {
+        guard let asked, !asked.isEmpty else { return nil }
+        let keys = KeyShare.giving(asked: asked, shareable: KeyShare.shareable(spaces: projects), store: SystemKeyStore())
+        guard !keys.isEmpty else { return nil }
+        return try? KeyShare.seal(keys, secret: secret, from: Machine.id, to: machine)
+    }
+
+    /// Writes the keys another Mac sent that this Mac still lacks. A payload that does not open
+    /// (another secret, meant for another Mac) is dropped without a word: it is not a sync error.
+    private func acceptKeys(_ sealed: Data, from machine: String, name: String, secret: String) {
+        guard let keys = KeyShare.open(sealed, secret: secret, from: machine, to: Machine.id) else { return }
+        let written = KeyShare.accept(keys, shareable: KeyShare.shareable(spaces: projects),
+                                      keptEmpty: KeyShare.keptEmpty, store: SystemKeyStore())
+        if !written.isEmpty { keysArrived = KeysArrival(from: name, accounts: written, at: Date()) }
     }
 
     /// The records as they stand, after saving anything not saved yet so it carries its stamp.
@@ -214,6 +266,14 @@ extension AppStore {
                 reply.document = try mergeIn(theirs)
                 syncedRecords = savedRecords
             }
+            // After the merge, so a space that just arrived counts: its key can be asked for.
+            if KeyShare.enabled, let secret = syncSecret {
+                if let sealed = message.keys {
+                    acceptKeys(sealed, from: message.machine, name: message.name, secret: secret)
+                }
+                reply.keys = sealedKeys(asked: message.wantsKeys, for: message.machine, secret: secret)
+                reply.wantsKeys = missingKeys()
+            }
         } catch {
             reply.error = error.localizedDescription
         }
@@ -232,7 +292,15 @@ extension AppStore {
         let result = try snapshot.applying(merged)
         applyingSync = true
         defer { applyingSync = false }
+        let before = projects
         adopt(result)
+        // A space deleted on another Mac goes the way of one deleted here: with its keys. Only
+        // when the merge says it was deleted, so nothing else that empties the list touches them.
+        let remaining = Set(projects.map(\.id))
+        for gone in before where !remaining.contains(gone.id) && merged.meta.deleted["space:\(gone.id.uuidString)"] != nil {
+            Keychain.delete(account: gone.keychainAccount)
+            Keychain.delete(account: Claude.legacyKeyAccount(gone))
+        }
         // What this Mac changed while putting the merge in place (sent marks it kept, its own
         // host record) is its own edit: stamped now, so it goes back to the other Mac.
         savedRecords = merged.records

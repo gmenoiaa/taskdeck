@@ -44,6 +44,10 @@ enum Keychain {
     }
 
     static func set(_ value: String, account: String) {
+        // Every key field writes through here, so this is the one place that sees a key cleared.
+        if KeyShare.isShareableKind(account) {
+            KeyShare.noteSet(value, account: account, previous: get(account: account))
+        }
         lock.lock()
         let unchanged = cache[account] == value
         cache[account] = value

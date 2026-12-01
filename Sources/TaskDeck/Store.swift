@@ -198,6 +198,8 @@ final class AppStore {
     var syncEnabled = false
     var syncPeers: [String] = []
     var peerStatus: [String: PeerStatus] = [:]
+    /// The last keys filled in from another Mac (`KeyShare`). Not saved.
+    var keysArrived: KeysArrival?
     /// What the user's other Macs publish about their sessions, by `Machine.id` (`Hosts.swift`).
     var hosts: [String: HostState] = [:]
     /// The Mac queued tasks run on; nil for the Mac they were queued on. Synced.

@@ -16,6 +16,11 @@ struct PeerMessage: Codable {
     /// What the sender's build can do for the other Mac besides syncing (`PeerFeature`); nil from
     /// a build that knows none.
     var features: [String]? = PeerFeature.mine
+    /// Shareable Keychain accounts the sender lacks (`KeyShare`). Names only, never values. Nil
+    /// when the sender does not share keys.
+    var wantsKeys: [String]?
+    /// The keys the other Mac asked for, sealed for it (`KeyShare.seal`). Never saved anywhere.
+    var keys: Data?
 }
 
 /// What a Mac can do for another one, told in each sync so the other knows before it asks.
@@ -23,7 +28,10 @@ enum PeerFeature {
     /// `TaskDeck attach <session id>` exists, so its sessions can be opened over SSH. An older
     /// build would start the whole app instead, so nothing tries before the Mac says it can.
     static let attach = "attach"
-    static let mine = [attach]
+    /// Reads `wantsKeys` and `keys`. A Mac gives keys only when asked, so an older build simply
+    /// never gets any; this only lets the settings say why.
+    static let keys = "keys"
+    static let mine = [attach, keys]
 }
 
 /// Every request and answer is signed with the pairing secret both Macs hold. Being on the
