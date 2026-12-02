@@ -58,7 +58,8 @@ struct StartRequestBadge: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .fixedSize()
+            // Its own width when it fits, the line's when the Mac's name makes it longer.
+            .fixedSize(horizontal: false, vertical: true)
             .help(request.error.map { "\(name) could not start the session: \($0)" }
                   ?? (store.isLive(request.host)
                       ? "Waiting for \(name) to start the session \(request.name)."
@@ -72,8 +73,9 @@ struct StartRequestBadge: View {
             Image(systemName: icon).font(.system(size: 9, weight: .bold))
             Text(text).font(.caption.weight(.medium))
         }
+        // No fixedSize: a Mac's name can make the chip wider than the card, and the flow layout
+        // then gives it the line's width to cut the text short in.
         .lineLimit(1)
-        .fixedSize()
         .padding(.horizontal, 7).padding(.vertical, 2)
         .foregroundStyle(color)
         .background(color.opacity(0.15), in: Capsule())
