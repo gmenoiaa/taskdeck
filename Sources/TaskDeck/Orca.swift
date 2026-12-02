@@ -6,7 +6,7 @@ struct OrcaRunner: SessionRunner {
     static let id = "orca"
     var id: String { Self.id }
     let label = "Orca"
-    let capabilities: RunnerCapabilities = [.screen, .reveal, .removeWorktree, .addRepository]
+    let capabilities: RunnerCapabilities = [.screen, .reveal, .removeWorktree, .addRepository, .startsAlone, .accounts]
     /// Orca knows more ids; these are the two it manages accounts for.
     let agents: [AgentKind] = [.claude, .codex]
     let unavailableHint = "The orca command was not found. Install it from Orca's settings (it goes in /usr/local/bin)."

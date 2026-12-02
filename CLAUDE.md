@@ -127,6 +127,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   (plus `@<home>` for a non-default Claude home). The folders and homes it knows are in
   `claude-code.json` beside `data.json`. A repository Claude Code has not been trusted in refuses
   to start a session: the user runs `claude` there once.
+- `ClaudeDesktopRunner` starts a session in the Claude app's Code tab with the link
+  `claude://code/new?folder=…&q=…`, the only way in: the app shows the message typed in, asks the
+  user to confirm the folder and waits for them to send it. The link takes no worktree, model,
+  permission mode, Claude home or account, so this app makes the checkout (`GitHub.addWorktree`)
+  and the runner lacks `startsAlone` (the queue and requests from other Macs skip it) and
+  `accounts`. Its worktree ids are `claude-desktop:<checkout path>`, and the checkouts it handed
+  over are in `claude-desktop.json` beside `data.json`: status is the `interactive` row of
+  `claude agents --json --all` whose `cwd` is that checkout or inside it, and those rows include
+  every terminal's session, so only listed checkouts are looked up.
 - `claude --bg` hands the session to a background service that keeps the environment it started
   with, so environment variables set when starting a session do not reach it (only
   `CLAUDE_CONFIG_DIR` works, because each home has its own service). The GitHub account goes in a
