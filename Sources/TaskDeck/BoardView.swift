@@ -1224,8 +1224,9 @@ private struct QueueBadge: View {
             Image(systemName: icon).font(.system(size: 9, weight: .bold))
             Text(text).font(.caption.weight(.medium))
         }
+        // No fixedSize: a Mac's name can make the chip wider than the card, and the flow layout
+        // then gives it the line's width to cut the text short in.
         .lineLimit(1)
-        .fixedSize()
         .padding(.horizontal, 7).padding(.vertical, 2)
         .foregroundStyle(color)
         .background(color.opacity(0.15), in: Capsule())
