@@ -113,6 +113,8 @@ struct CodeReviewView: View {
     @State private var starting = false
     @State private var progress = ""
     @State private var error: String?
+    /// The `Machine.id` of the Mac that starts the review. Another Mac gets a `SessionRequest`.
+    @State private var host = Machine.id
 
     private var pullRequest: CodeReview.PullRequest? { CodeReview.pullRequest(link) }
     private var project: Project? { store.project(spaceId) }
@@ -131,7 +133,19 @@ struct CodeReviewView: View {
         guard !loading, let pullRequest, repo == nil else { return nil }
         return Result { try Sessions.newDirectoryPath(named: pullRequest.repoName, in: parent) }
     }
+    private var isRemote: Bool { host != Machine.id }
+    /// The other Mac's runner for the space: the space's choice where that Mac has it.
+    private var remoteRunner: PublishedRunner? {
+        let runners = store.publishedRunners(of: host)
+        return runners.first { $0.id == runnerId } ?? runners.first
+    }
+    private var remoteAgents: [String] { remoteRunner?.agents ?? [] }
     private var canStart: Bool {
+        if isRemote {
+            return !starting && pullRequest != nil && remoteAgents.contains(agent)
+                && !name.trimmingCharacters(in: .whitespaces).isEmpty
+                && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         guard !starting, !loading, pullRequest != nil, !homeMissing else { return false }
         if case .failure = destination { return false }
         return !name.trimmingCharacters(in: .whitespaces).isEmpty
@@ -149,12 +163,16 @@ struct CodeReviewView: View {
             Divider()
 
             Form {
+                RunOnPicker(host: $host)
+                    .onChange(of: host) { hostChanged() }
                 TextField("Pull request", text: $link, prompt: Text("https://github.com/owner/name/pull/123"))
                 if !link.trimmingCharacters(in: .whitespaces).isEmpty, pullRequest == nil {
                     Text("Paste the pull request's github.com address.").font(.caption).foregroundStyle(.red)
                 }
                 if let pullRequest {
-                    if let repo {
+                    if isRemote {
+                        LabeledContent("Repository", value: pullRequest.slug)
+                    } else if let repo {
                         LabeledContent("Repository", value: repo.name)
                     } else if !loading {
                         LabeledContent("Clone into") {
@@ -181,20 +199,31 @@ struct CodeReviewView: View {
                     ForEach(store.projects) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
                 .help("Its Claude home, GitHub account and code review message are used, and the card goes on its board.")
-                Picker("Agent", selection: $agent) {
-                    if agent.isEmpty { Text("Loading…").tag("") }
-                    ForEach(runner.agents, id: \.id) { Text($0.label).tag($0.id) }
+                if isRemote {
+                    Picker("Agent", selection: $agent) {
+                        if !remoteAgents.contains(agent) { Text("Choose…").tag(agent) }
+                        ForEach(remoteAgents, id: \.self) { Text(AgentKind.label($0)).tag($0) }
+                    }
+                } else {
+                    Picker("Agent", selection: $agent) {
+                        if agent.isEmpty { Text("Loading…").tag("") }
+                        ForEach(runner.agents, id: \.id) { Text($0.label).tag($0.id) }
+                    }
                 }
-                if agentKind.homeVariable != nil {
+                if !isRemote, agentKind.homeVariable != nil {
                     TextField("Claude home", text: $claudeHome, prompt: Text("~/.claude (default)"))
                     if homeMissing {
                         Text("“\(homeTyped)” is not a directory on this Mac.").font(.caption).foregroundStyle(.red)
                     }
                 }
-                GitHubAccountPicker(selection: $githubAccount)
+                if !isRemote {
+                    GitHubAccountPicker(selection: $githubAccount)
+                }
                 TextField("Worktree name", text: $name)
-                Toggle("Add a card to the board", isOn: $addCard)
-                    .help("On: a card for the review goes in In progress, with the session on it, so its status, notifications and time tracking work as for a task. Off: the session is only started in \(runner.label).")
+                // A session on another Mac shows here only on a card: its Mac publishes sessions by task.
+                Toggle("Add a card to the board", isOn: isRemote ? .constant(true) : $addCard)
+                    .disabled(isRemote)
+                    .help(isRemote ? "Always on for another Mac: the card is where its session shows on this board." : "On: a card for the review goes in In progress, with the session on it, so its status, notifications and time tracking work as for a task. Off: the session is only started in \(runner.label).")
                 Section("First message to the agent") {
                     TextEditor(text: $prompt)
                         .font(.callout.monospaced())
@@ -283,6 +312,8 @@ struct CodeReviewView: View {
             runnerId = chosen.id
             if !first { Task { await loadRepos() } }
         }
+        // The runner and agents of the other Mac, not this one's.
+        if isRemote { hostChanged() }
         refill()
     }
 
@@ -308,8 +339,54 @@ struct CodeReviewView: View {
         refill()
     }
 
+    /// On another Mac the space's runner is used when it has it, with the space's agent when that
+    /// runner has it.
+    private func hostChanged() {
+        error = nil
+        let wanted = store.runner(for: project)
+        if isRemote {
+            let runners = store.publishedRunners(of: host)
+            runnerId = runners.contains { $0.id == wanted.id } ? wanted.id : runners.first?.id ?? wanted.id
+            let preferred = project?.sessionAgent ?? store.sessionAgent
+            agent = remoteAgents.contains(preferred) ? preferred : remoteAgents.first ?? ""
+        } else {
+            runnerId = wanted.id
+            agent = store.agent(for: project, runner: wanted).id
+            Task { await loadRepos() }
+        }
+    }
+
+    /// The card for the review, in In progress. A Jira space would ask Jira about any reference
+    /// every refresh, so there the pull request is named in the title instead.
+    private func reviewCard(_ pullRequest: CodeReview.PullRequest) -> TaskItem {
+        let heading = title.isEmpty ? pullRequest.ref : title
+        let asRef = project?.kind != .jira
+        var task = TaskItem(projectId: spaceId, ref: asRef ? pullRequest.ref : "",
+                            title: asRef ? "Review: \(heading)" : "Review \(pullRequest.ref): \(title)",
+                            url: pullRequest.url,
+                            status: store.columns.first { $0.role == .inProgress }?.id ?? store.defaultColumnId)
+        task.title = task.title.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+        return task
+    }
+
+    private var reviewComment: String {
+        guard let pullRequest else { return "" }
+        return "Review \(pullRequest.ref) \(title)".trimmingCharacters(in: .whitespaces)
+    }
+
     private func start() async {
         guard let pullRequest else { return }
+        if isRemote {
+            let task = reviewCard(pullRequest)
+            store.upsert(task)
+            store.requestStart(SessionRequest(
+                host: host, runner: remoteRunner?.id ?? runnerId, agent: agent, repoName: pullRequest.repoName,
+                repoSlug: pullRequest.slug, clone: true, name: name.trimmingCharacters(in: .whitespaces),
+                prompt: prompt, comment: reviewComment, pullRequest: checkOut ? pullRequest.number : nil,
+                review: true), for: task.id)
+            dismiss()
+            return
+        }
         starting = true
         error = nil
         defer { starting = false }
@@ -339,21 +416,12 @@ struct CodeReviewView: View {
             }
         }
         progress = "Creating the worktree…"
-        let heading = title.isEmpty ? pullRequest.ref : title
         do {
             let session = try await runner.start(SessionLaunch(
                 repo: repo, name: name.trimmingCharacters(in: .whitespaces), agent: agentKind, prompt: prompt,
-                comment: "Review \(pullRequest.ref) \(title)".trimmingCharacters(in: .whitespaces),
-                home: homeTyped, githubAccount: githubAccount, baseBranch: base))
+                comment: reviewComment, home: homeTyped, githubAccount: githubAccount, baseBranch: base))
             if addCard {
-                // A Jira space would ask Jira about any reference every refresh, so there the
-                // pull request is named in the title instead.
-                let asRef = project?.kind != .jira
-                var task = TaskItem(projectId: spaceId, ref: asRef ? pullRequest.ref : "",
-                                    title: asRef ? "Review: \(heading)" : "Review \(pullRequest.ref): \(title)",
-                                    url: pullRequest.url,
-                                    status: store.columns.first { $0.role == .inProgress }?.id ?? store.defaultColumnId)
-                task.title = task.title.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+                let task = reviewCard(pullRequest)
                 store.upsert(task)
                 store.addSession(session, to: task.id, repoId: repo.id, githubAccount: githubAccount, remember: false)
             } else {

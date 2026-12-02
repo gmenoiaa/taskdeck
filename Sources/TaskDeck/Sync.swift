@@ -7,7 +7,9 @@ enum SyncSchema {
     // 2: sync stamps are written as seconds with their fraction (`SyncMeta`).
     // 3: the standup and unlogged-time reminder dates and the assigned tickets already told
     //    about are synced ("said", "assigned"); an older build would drop them as deleted.
-    static let current = 3
+    // 4: a task can carry a session request for another Mac (`TaskItem.startRequest`), and each
+    //    Mac publishes the runners, agents and repositories it has (`HostState.runners`).
+    static let current = 4
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

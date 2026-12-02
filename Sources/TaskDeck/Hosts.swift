@@ -55,6 +55,28 @@ struct HostState: Codable, Equatable {
     /// Since when the user has been at this Mac; nil while they are away from it (locked, asleep,
     /// idle). Only this, not why: presence stays the Mac's own business.
     var presentSince: Date?
+    /// What the other Macs may ask this one to start (`RemoteStart.swift`). Nil from a build that
+    /// cannot take requests, so the sheets do not offer it.
+    var runners: [PublishedRunner]?
+}
+
+/// A runner this Mac has, as the start sheets of the other Macs list it: names only. Repository
+/// ids are left out, since Claude Code's are the folder paths.
+struct PublishedRunner: Codable, Equatable {
+    var id: String
+    var label: String
+    /// `AgentKind.id`s, the one to fall back to first.
+    var agents: [String]
+    var repos: [PublishedRepo]
+}
+
+struct PublishedRepo: Codable, Hashable {
+    var name: String
+    /// "owner/name" on github.com, when the runner knows it.
+    var slug: String?
+
+    /// What a request names it by: the slug when there is one, since names can repeat.
+    var key: String { slug ?? name }
 }
 
 /// Which Mac sends the notices that belong to no one Mac (reminders, assigned tickets, standup,
@@ -115,7 +137,7 @@ extension AppStore {
 
     /// This Mac's own sessions with their status, as the other Macs should see them.
     func currentHostState() -> HostState {
-        var state = HostState(name: machineName, presentSince: activeSince)
+        var state = HostState(name: machineName, presentSince: activeSince, runners: publishedRunners)
         for task in tasks where !task.archived {
             let local = sessions(of: task).filter { !$0.isRemote }
             guard !local.isEmpty else { continue }
@@ -156,5 +178,15 @@ extension AppStore {
         guard state != publishedHost else { return }
         publishedHost = state
         save()
+    }
+}
+
+extension PublishedRepo {
+    /// As a repository of this Mac's sheets would be, for the lookups they share: which space it
+    /// belongs to (by GitHub organisation only, since ids differ per Mac) and which one a ticket
+    /// names. It has no path and no runner id of its own: nothing here can start anything in it.
+    func sessionRepo(runner: String) -> SessionRepo {
+        let owner = slug.flatMap { $0.split(separator: "/").first.map(String.init) }
+        return SessionRepo(id: key, name: name, path: "", owner: owner, slug: slug, runner: runner)
     }
 }

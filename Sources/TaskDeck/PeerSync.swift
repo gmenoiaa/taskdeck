@@ -315,6 +315,8 @@ extension AppStore {
         // host record) is its own edit: stamped now, so it goes back to the other Mac.
         savedRecords = merged.records
         save()
+        // A session asked for from another Mac starts now, not at the next round of the loop.
+        if tasks.contains(where: Self.shouldStart) { Task { await runStartRequests() } }
         return makeSnapshot().document()
     }
 }

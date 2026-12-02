@@ -27,6 +27,8 @@ final class AppStore {
     var sessionRunner = Runners.defaultId
     var sessionAgent = AgentKind.claude.id
     @ObservationIgnored var processingQueue = false
+    /// Whether `runStartRequests` is under way, so two rounds never start the same request.
+    @ObservationIgnored var processingRequests = false
     /// Which notifications are sent.
     var notify = NotificationSettings() {
         didSet {
@@ -132,7 +134,7 @@ final class AppStore {
     @ObservationIgnored private var pollingPullRequests = false
     /// The developer's own GitHub logins, read from gh at most every hour.
     @ObservationIgnored private var githubLogins: (logins: Set<String>, at: Date)?
-    @ObservationIgnored private var knownRepos: [SessionRepo] = []
+    @ObservationIgnored var knownRepos: [SessionRepo] = []
     @ObservationIgnored private var knownReposAt = Date.distantPast
     @ObservationIgnored private var sessionLoop: Task<Void, Never>?
     @ObservationIgnored private var refreshingSessions = false
@@ -302,6 +304,8 @@ final class AppStore {
                     self?.noticeSessionChanges()
                     await self?.runAgentQueue()
                 }
+                // Whatever the app is doing: the user asked from another Mac and waits for it.
+                await self?.runStartRequests()
                 self?.noticeTimers()
                 self?.noticeStandups()
                 self?.noticeReminders()
@@ -1042,7 +1046,8 @@ final class AppStore {
         }
         guard !refreshingSessions else { return }
         let spaces = projects.filter { $0.hasRepositories || !($0.githubOrg ?? "").isEmpty }
-        guard !spaces.isEmpty || !queueWaiting.isEmpty
+        // With sync on, the repositories are published for the other Macs' start sheets.
+        guard !spaces.isEmpty || !queueWaiting.isEmpty || syncEnabled
                 || tasks.contains(where: { !$0.archived && !($0.sessions ?? []).isEmpty }) else { return }
         refreshingSessions = true
         defer { refreshingSessions = false }

@@ -1501,6 +1501,9 @@ struct TaskCard: View {
         if store.role(of: task.status) == .agents {
             QueueBadge(task: task)
         }
+        if task.startRequest != nil {
+            StartRequestBadge(task: task)
+        }
         if let session = store.headlineSession(of: task) {
             SessionBadges(session: session, status: store.status(of: session), space: project,
                           count: store.sessions(of: task).count, pullRequest: store.latestPullRequest(of: task), wraps: true)

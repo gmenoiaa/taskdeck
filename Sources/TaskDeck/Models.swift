@@ -346,6 +346,9 @@ struct TaskItem: Identifiable, Codable, Hashable {
     /// `Machine.id` of the Mac whose agent queue starts this task, set when it enters the queue.
     /// Only that Mac starts it, so a task synced to several Macs starts once. Synced.
     var runOn: String?
+    /// A session the user asked another Mac to start for this task, from the Start session or the
+    /// review sheet (`RemoteStart.swift`). Only that Mac acts on it, and clears it once started. Synced.
+    var startRequest: SessionRequest?
     var order: Double = 0
     /// The latest column changes, oldest first. Only moves made since this was added are known.
     var moves: [ColumnMove]?
