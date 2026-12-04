@@ -1,12 +1,12 @@
 import SwiftUI
 import AppKit
 
-/// Sync has stopped going through: shown on the board and in the menu bar. In the toolbar a click
+/// Sync has stopped going through: shown on the board and in the menu bar. In the board's status bar a click
 /// shows a balloon with each Mac's own error; in the menu bar it opens the Sync settings.
 struct SyncWarningView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openSettings) private var openSettings
-    /// The menu bar has room for the reason; the toolbar shows only an icon, and the rest in a balloon.
+    /// The menu bar has room for the reason; the status bar shows only the title, and the rest in a balloon.
     var compact = false
     @State private var showDetails = false
 
@@ -16,19 +16,10 @@ struct SyncWarningView: View {
                 if compact { showDetails.toggle() } else { openSyncSettings() }
             } label: {
                 if compact {
-                    // The plain arrows: the variant with an exclamation mark squeezes it unreadably
-                    // small at toolbar size. The red circle says it is a problem; system red, as for errors.
-                    let icon = Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 14, weight: .semibold))
+                    // In the board's status bar: the icon and the title, in system red as for errors.
+                    Label(warning.title, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                         .foregroundStyle(Color.red)
-                    if #available(macOS 26.0, *) {
-                        // Drawn by hand, like "New task": a tinted button style in the toolbar comes out oversized.
-                        icon.frame(width: 36, height: 36)
-                            .glassEffect(.regular.tint(Color.red.opacity(0.3)).interactive(), in: .circle)
-                            .contentShape(Circle())
-                    } else {
-                        icon.padding(.horizontal, 4)
-                    }
+                        .contentShape(Rectangle())
                 } else {
                     VStack(alignment: .leading, spacing: 2) {
                         Label(warning.title, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
@@ -43,7 +34,7 @@ struct SyncWarningView: View {
             .buttonStyle(.plain)
             .help(compact ? warning.title : "\(warning.title). \(warning.reason) Click for the Sync settings.")
             .accessibilityLabel(warning.title)
-            .popover(isPresented: $showDetails, arrowEdge: .bottom) {
+            .popover(isPresented: $showDetails, arrowEdge: .top) {
                 details(warning)
             }
         }
