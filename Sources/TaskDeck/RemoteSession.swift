@@ -30,7 +30,7 @@ enum RemoteSession {
     /// one syncs with and what each said about itself.
     static func route(host: String?, runner: String, name: String, peers: [(address: String, status: PeerStatus)]) -> Route {
         guard runner == ClaudeCodeRunner.id else {
-            return .problem("This session runs in \(runner == OrcaRunner.id ? "Orca" : runner) on \(name), so it can only be opened there.")
+            return .problem("This session runs in \(Runners.find(runner)?.label ?? runner) on \(name), so it can only be opened there.")
         }
         guard let peer = peers.first(where: { $0.status.machine == host && host != nil }) else {
             return .problem("This Mac does not sync with \(name) itself, so it does not know where to reach it. Add \(name) under Settings → Sync.")

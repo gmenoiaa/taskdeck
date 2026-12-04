@@ -125,8 +125,10 @@ struct CodeReviewView: View {
         return repos.first { $0.slug?.caseInsensitiveCompare(pullRequest.slug) == .orderedSame }
     }
     private var homeTyped: String { claudeHome.trimmingCharacters(in: .whitespaces) }
+    private var takesHome: Bool { agentKind.homeVariable != nil && runner.capabilities.contains(.accounts) }
+    private var promptProblem: String? { isRemote ? nil : runner.promptProblem(prompt) }
     private var homeMissing: Bool {
-        agentKind.homeVariable != nil && !homeTyped.isEmpty && Sessions.resolvedHome(homeTyped) == nil
+        takesHome && !homeTyped.isEmpty && Sessions.resolvedHome(homeTyped) == nil
     }
     /// Where the clone would go, or why it cannot. Nil when nothing has to be cloned.
     private var destination: Result<String, Error>? {
@@ -146,7 +148,7 @@ struct CodeReviewView: View {
                 && !name.trimmingCharacters(in: .whitespaces).isEmpty
                 && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        guard !starting, !loading, pullRequest != nil, !homeMissing else { return false }
+        guard !starting, !loading, pullRequest != nil, !homeMissing, promptProblem == nil else { return false }
         if case .failure = destination { return false }
         return !name.trimmingCharacters(in: .whitespaces).isEmpty
             && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -210,7 +212,7 @@ struct CodeReviewView: View {
                         ForEach(runner.agents, id: \.id) { Text($0.label).tag($0.id) }
                     }
                 }
-                if !isRemote, agentKind.homeVariable != nil {
+                if !isRemote, takesHome {
                     TextField("Claude home", text: $claudeHome, prompt: Text("~/.claude (default)"))
                     if homeMissing {
                         Text("“\(homeTyped)” is not a directory on this Mac.").font(.caption).foregroundStyle(.red)
@@ -218,6 +220,7 @@ struct CodeReviewView: View {
                 }
                 if !isRemote {
                     GitHubAccountPicker(selection: $githubAccount)
+                    RunnerNotes.Accounts(runner: runner)
                 }
                 TextField("Worktree name", text: $name)
                 // A session on another Mac shows here only on a card: its Mac publishes sessions by task.
@@ -228,8 +231,12 @@ struct CodeReviewView: View {
                     TextEditor(text: $prompt)
                         .font(.callout.monospaced())
                         .frame(minHeight: 150)
+                    if let promptProblem {
+                        Text(promptProblem).font(.caption).foregroundStyle(.red)
+                    }
                     Text("It comes from the space's code review message, or the one in Settings, Agents. The pull request itself was written by somebody else, and the agent can run commands in the checkout.")
                         .font(.caption).foregroundStyle(.secondary)
+                    if !isRemote { RunnerNotes.Send(runner: runner) }
                 }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -419,7 +426,7 @@ struct CodeReviewView: View {
         do {
             let session = try await runner.start(SessionLaunch(
                 repo: repo, name: name.trimmingCharacters(in: .whitespaces), agent: agentKind, prompt: prompt,
-                comment: reviewComment, home: homeTyped, githubAccount: githubAccount, baseBranch: base))
+                comment: reviewComment, home: takesHome ? homeTyped : "", githubAccount: githubAccount, baseBranch: base))
             if addCard {
                 let task = reviewCard(pullRequest)
                 store.upsert(task)

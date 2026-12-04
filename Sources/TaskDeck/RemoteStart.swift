@@ -32,7 +32,8 @@ struct SessionRequest: Codable, Hashable {
 extension AppStore {
     /// This Mac's runners, with their agents and repositories, as the other Macs' sheets offer them.
     var publishedRunners: [PublishedRunner] {
-        Runners.all.filter(\.isAvailable).map { runner in
+        // One that waits for somebody at this Mac is not offered to the others.
+        Runners.all.filter { $0.isAvailable && $0.capabilities.contains(.startsAlone) }.map { runner in
             let repos = Set(knownRepos.filter { $0.runner == runner.id }.map { PublishedRepo(name: $0.name, slug: $0.slug) })
             return PublishedRunner(id: runner.id, label: runner.label, agents: runner.agents.map(\.id),
                                    repos: repos.sorted { ($0.name.lowercased(), $0.key) < ($1.name.lowercased(), $1.key) })
@@ -140,6 +141,9 @@ extension AppStore {
         guard let runner = Runners.find(request.runner), runner.isAvailable else {
             let label = Runners.find(request.runner)?.label ?? request.runner
             throw ToolFailure.failed("\(machineName) does not have \(label).")
+        }
+        guard runner.capabilities.contains(.startsAlone) else {
+            throw ToolFailure.failed("\(runner.label) on \(machineName) waits for somebody there to send the first message.")
         }
         guard let agent = runner.agents.first(where: { $0.id == request.agent }) else {
             throw ToolFailure.failed("\(runner.label) on \(machineName) cannot start \(AgentKind.label(request.agent)).")

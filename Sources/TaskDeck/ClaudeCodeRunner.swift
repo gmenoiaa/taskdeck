@@ -7,7 +7,7 @@ struct ClaudeCodeRunner: SessionRunner {
     static let id = "claude-code"
     var id: String { Self.id }
     let label = "Claude Code"
-    let capabilities: RunnerCapabilities = [.reveal, .removeWorktree, .addRepository]
+    let capabilities: RunnerCapabilities = [.reveal, .removeWorktree, .addRepository, .startsAlone, .accounts]
     let agents: [AgentKind] = [.claude]
     let unavailableHint = "The claude command was not found. Install Claude Code."
 
@@ -96,7 +96,7 @@ struct ClaudeCodeRunner: SessionRunner {
         if let base = launch.baseBranch {
             // `--worktree` always starts from the repository's own branch, so a checkout of
             // something else (a pull request under review) is made here first.
-            try await Self.addWorktree(repo: launch.repo.path, path: worktree, branch: launch.name, from: base)
+            try await GitHub.addWorktree(repo: launch.repo.path, path: worktree, branch: launch.name, from: base)
             directory = worktree
         } else {
             args += ["--worktree", launch.name]
@@ -146,13 +146,6 @@ struct ClaudeCodeRunner: SessionRunner {
         return String(data: data, encoding: .utf8) ?? "{}"
     }
 
-    private static func addWorktree(repo: String, path: String, branch: String, from base: String) async throws {
-        let reply = try await Shell.run("/usr/bin/git", ["-C", repo, "worktree", "add", "-b", branch, path, base])
-        guard reply.status == 0 else {
-            throw ToolFailure.failed("The checkout could not be made: " + Shell.message(reply, tool: "git"))
-        }
-    }
-
     /// "claude-code:<short id>", plus "@<home>" for a session of another Claude home: every
     /// command about it has to run as that home.
     private static func worktreeId(short: String, home: String?) -> String {
@@ -198,7 +191,8 @@ struct ClaudeCodeRunner: SessionRunner {
             output = String(data: reply.out + reply.err, encoding: .utf8) ?? ""
             guard reply.status == 0 else { throw ToolFailure.failed(Self.plain(output, reply)) }
         }
-        if let folder { try await Self.removeOwnCheckout(folder, force: force) }
+        // A checkout this app made (a session started from a pull request) is still there.
+        if let folder { try await GitHub.removeCheckout(folder, force: force) }
     }
 
     /// The folder a session runs in, from Claude Code's own list.
@@ -206,23 +200,6 @@ struct ClaudeCodeRunner: SessionRunner {
         guard let reply = try? await Shell.run(claude, ["agents", "--json", "--all"], environment: environment, timeout: 30),
               let rows = (try? JSONSerialization.jsonObject(with: reply.out)) as? [[String: Any]] else { return nil }
         return rows.first { $0["id"] as? String == short }?["cwd"] as? String
-    }
-
-    /// A checkout this app made for a session (one started from a pull request) is still there
-    /// after `claude rm`. Only one inside a repository's ".claude/worktrees" is touched; git
-    /// refuses one with uncommitted changes unless `force`. Its branch goes only if it is merged.
-    private static func removeOwnCheckout(_ folder: String, force: Bool) async throws {
-        let marker = "/.claude/worktrees/"
-        guard let range = folder.range(of: marker), FileManager.default.fileExists(atPath: folder) else { return }
-        let repo = String(folder[..<range.lowerBound])
-        let branchReply = try? await Shell.run("/usr/bin/git", ["-C", folder, "branch", "--show-current"], timeout: 10)
-        let branch = branchReply.flatMap { String(data: $0.out, encoding: .utf8) }?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let reply = try await Shell.run("/usr/bin/git", ["-C", repo, "worktree", "remove"] + (force ? ["--force"] : []) + [folder])
-        guard reply.status == 0 else {
-            throw ToolFailure.failed("The session is gone, but its checkout was kept: " + Shell.message(reply, tool: "git"))
-        }
-        if !branch.isEmpty { _ = try? await Shell.run("/usr/bin/git", ["-C", repo, "branch", "-d", branch], timeout: 10) }
     }
 
     private static func plain(_ output: String, _ reply: Shell.Result) -> String {
@@ -283,11 +260,7 @@ struct ClaudeCodeRunner: SessionRunner {
         let marker = "/.claude/worktrees/"
         let repo = cwd.range(of: marker).map { String(cwd[..<$0.lowerBound]) } ?? cwd
         let name = row["name"] as? String ?? URL(fileURLWithPath: cwd).lastPathComponent
-        var branch = ""
-        if FileManager.default.fileExists(atPath: cwd),
-           let reply = try? await Shell.run("/usr/bin/git", ["-C", cwd, "branch", "--show-current"], timeout: 10), reply.status == 0 {
-            branch = String(data: reply.out, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        }
+        let branch = await GitHub.branch(at: cwd)
         let created = (row["startedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
         return SessionWorktree(id: worktreeId(short: short, home: home), repoId: repo,
                                repoName: URL(fileURLWithPath: repo).lastPathComponent, name: name, branch: branch,
@@ -296,7 +269,8 @@ struct ClaudeCodeRunner: SessionRunner {
     }
 
     /// `state` is working, blocked, done, failed or stopped; `status` is busy, waiting or idle.
-    private static func status(of row: [String: Any]) -> SessionStatus {
+    /// A session the Claude app started has no `state`.
+    static func status(of row: [String: Any]) -> SessionStatus {
         let state = row["state"] as? String
         let status = row["status"] as? String
         if state == "blocked" || status == "waiting" {

@@ -98,6 +98,10 @@ extension AppStore {
             guard let task = task(waiting.id), task.status == column.id, task.queueNote == nil else { continue }
             let project = project(task.projectId)
             let runner = runner(for: project)
+            guard runner.capabilities.contains(.startsAlone) else {
+                setQueueNote("\(runner.label) waits for you to send the first message, so the queue cannot use it. Start the session from the card, or choose another runner for the space.", for: task.id)
+                continue
+            }
             // A runner that did not answer is asked again next round; the task keeps its place.
             guard runner.isAvailable, answeredRunners.contains(runner.id) else { continue }
             if reposByRunner[runner.id] == nil {

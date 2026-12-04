@@ -367,3 +367,57 @@ enum GitHub {
         return try? await Shell.run("/bin/sh", ["-c", script, gh, account] + args, timeout: timeout)
     }
 }
+
+// MARK: Checkouts
+
+/// The git worktrees this app makes itself, for a runner that has no command for it.
+extension GitHub {
+    /// A new worktree at `path` on a new branch. Without `base` it starts from the remote's default
+    /// branch, fetched first when the remote answers, and from the repository's own HEAD when
+    /// there is no remote.
+    static func addWorktree(repo: String, path: String, branch: String, from base: String?) async throws {
+        var args = ["-C", repo, "worktree", "add", "-b", branch, path]
+        if let base {
+            args.append(base)
+        } else {
+            _ = try? await Shell.run("/usr/bin/git", ["-C", repo, "fetch", "--quiet", "origin"], timeout: 30)
+            let head = try? await Shell.run("/usr/bin/git", ["-C", repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD"], timeout: 10)
+            // Not tracking it: a push from the new branch must never be aimed at the default branch.
+            if head?.status == 0 { args += ["--no-track", "origin/HEAD"] }
+        }
+        let reply = try await Shell.run("/usr/bin/git", args)
+        guard reply.status == 0 else {
+            throw ToolFailure.failed("The checkout could not be made: " + Shell.message(reply, tool: "git"))
+        }
+    }
+
+    /// Removes a worktree this app made. Only one inside a repository's ".claude/worktrees" is
+    /// touched; git refuses one with uncommitted changes unless `force`. Its branch goes only if
+    /// it is merged.
+    static func removeCheckout(_ folder: String, force: Bool) async throws {
+        guard let range = folder.range(of: checkoutMarker), FileManager.default.fileExists(atPath: folder) else { return }
+        let repo = String(folder[..<range.lowerBound])
+        let branch = await branch(at: folder)
+        let reply = try await Shell.run("/usr/bin/git", ["-C", repo, "worktree", "remove"] + (force ? ["--force"] : []) + [folder])
+        guard reply.status == 0 else {
+            throw ToolFailure.failed("The checkout was kept: " + Shell.message(reply, tool: "git"))
+        }
+        if !branch.isEmpty { _ = try? await Shell.run("/usr/bin/git", ["-C", repo, "branch", "-d", branch], timeout: 10) }
+    }
+
+    /// Where Claude Code and this app keep a repository's worktrees.
+    static let checkoutMarker = "/.claude/worktrees/"
+
+    /// The branch checked out in a folder; empty for none, or for a folder that is not there.
+    static func branch(at folder: String) async -> String {
+        guard FileManager.default.fileExists(atPath: folder),
+              let reply = try? await Shell.run("/usr/bin/git", ["-C", folder, "branch", "--show-current"], timeout: 10),
+              reply.status == 0 else { return "" }
+        return String(data: reply.out, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    static func isRepository(_ folder: String) async -> Bool {
+        let reply = try? await Shell.run("/usr/bin/git", ["-C", folder, "rev-parse", "--git-dir"], timeout: 10)
+        return reply?.status == 0
+    }
+}

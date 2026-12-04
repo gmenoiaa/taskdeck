@@ -383,6 +383,11 @@ private struct AgentSettings: View {
                 }
                 Text("Used for spaces that do not choose their own (Edit space) and by the agent queue. You can still pick another agent each time you start a session.")
                     .font(.caption).foregroundStyle(.secondary)
+                let chosen = Runners.resolve(store.sessionRunner)
+                if !chosen.capabilities.contains(.startsAlone) {
+                    Text("\(chosen.label) opens each session with the first message typed in and waits for you to send it. The agent queue and other Macs cannot start sessions in it.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Agent queue") {
                 if !Runners.anyAvailable {

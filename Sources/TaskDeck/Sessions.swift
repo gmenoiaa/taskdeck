@@ -213,6 +213,11 @@ struct RunnerCapabilities: OptionSet, Hashable, Sendable {
     static let removeWorktree = RunnerCapabilities(rawValue: 1 << 2)
     /// A folder can be added as a repository, a new one or a clone.
     static let addRepository = RunnerCapabilities(rawValue: 1 << 3)
+    /// A started session works at once, with nobody at this Mac. The queue and requests from
+    /// other Macs need it.
+    static let startsAlone = RunnerCapabilities(rawValue: 1 << 4)
+    /// The session takes the Claude home and the GitHub account chosen here.
+    static let accounts = RunnerCapabilities(rawValue: 1 << 5)
 }
 
 /// Everything a session is started with.
@@ -247,6 +252,8 @@ protocol SessionRunner: Sendable {
     var capabilities: RunnerCapabilities { get }
     /// The agents it can start, the one to fall back to first.
     var agents: [AgentKind] { get }
+    /// How long the first message may be, in UTF-16 units; nil for any length.
+    var promptLimit: Int? { get }
 
     func repos() async throws -> [SessionRepo]
     /// Makes the folder at `path` one of its repositories and returns it as listed.
@@ -265,9 +272,19 @@ protocol SessionRunner: Sendable {
     func canRemove(worktreeId: String) -> Bool
 }
 
+extension SessionRunner {
+    var promptLimit: Int? { nil }
+
+    /// Why `prompt` cannot be this runner's first message; nil when it can.
+    func promptProblem(_ prompt: String) -> String? {
+        guard let promptLimit, prompt.utf16.count > promptLimit else { return nil }
+        return "The message has \(prompt.utf16.count) characters, and \(label) takes \(promptLimit). Shorten it."
+    }
+}
+
 /// The runners this build knows, and the lookups the store and the views share.
 enum Runners {
-    static let all: [any SessionRunner] = [OrcaRunner(), ClaudeCodeRunner()]
+    static let all: [any SessionRunner] = [OrcaRunner(), ClaudeCodeRunner(), ClaudeDesktopRunner()]
     static let defaultId = OrcaRunner.id
 
     /// The runner saved under `id`; nil for one this build does not have.

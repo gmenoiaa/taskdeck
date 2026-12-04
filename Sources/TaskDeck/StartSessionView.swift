@@ -63,9 +63,12 @@ struct StartSessionView: View {
         return repos.filter { !project.owns($0) }
     }
     private var homeTyped: String { claudeHome.trimmingCharacters(in: .whitespaces) }
+    /// Whether the session can be given a Claude home: the agent has one and the runner passes it on.
+    private var takesHome: Bool { agentKind.homeVariable != nil && runner.capabilities.contains(.accounts) }
+    private var promptProblem: String? { isRemote ? nil : runner.promptProblem(prompt) }
     /// A home that was typed but is not a directory. An empty field is fine: Claude's default.
     private var homeMissing: Bool {
-        agentKind.homeVariable != nil && !homeTyped.isEmpty && Sessions.resolvedHome(homeTyped) == nil
+        takesHome && !homeTyped.isEmpty && Sessions.resolvedHome(homeTyped) == nil
     }
     private var cloneSlug: String? { GitHub.slug(cloneSource) }
     /// The folder the clone or the new folder would be, or why it cannot be made. Nil while the
@@ -113,7 +116,7 @@ struct StartSessionView: View {
             return !starting && remoteReady && !name.trimmingCharacters(in: .whitespaces).isEmpty
                 && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        return !starting && hasRepository && !homeMissing
+        return !starting && hasRepository && !homeMissing && promptProblem == nil
             && !name.trimmingCharacters(in: .whitespaces).isEmpty
             && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -144,8 +147,12 @@ struct StartSessionView: View {
                     TextEditor(text: $prompt)
                         .font(.callout.monospaced())
                         .frame(minHeight: 220)
+                    if let promptProblem {
+                        Text(promptProblem).font(.caption).foregroundStyle(.red)
+                    }
                     Text("Read it before you start: the ticket text was written by other people, and the agent can run commands in the repository. Your private notes are not included.")
                         .font(.caption).foregroundStyle(.secondary)
+                    if !isRemote { RunnerNotes.Send(runner: runner) }
                 }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -244,7 +251,7 @@ struct StartSessionView: View {
                     Text("\(runner.label) cannot start \(unavailableAgent), the default for this space, so \(agentKind.label) is chosen instead.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if agentKind.homeVariable != nil {
+                if takesHome {
                     TextField("Claude home", text: $claudeHome, prompt: Text("~/.claude (default)"))
                         .help("The directory Claude Code keeps its settings, MCP servers and logs in. Remembered for this space.")
                     if homeMissing {
@@ -253,6 +260,7 @@ struct StartSessionView: View {
                     }
                 }
                 GitHubAccountPicker(selection: $githubAccount)
+                RunnerNotes.Accounts(runner: runner)
     }
 
     /// Another Mac's runners, agents and repositories, as it published them. Its folders and
@@ -420,9 +428,9 @@ struct StartSessionView: View {
             let agent = agentKind
             let session = try await runner.start(SessionLaunch(
                 repo: repo, name: name.trimmingCharacters(in: .whitespaces), agent: agent,
-                prompt: prompt, comment: comment, home: homeTyped, githubAccount: githubAccount))
-            // An agent without a home of its own says nothing about the project's Claude home, so it is left as it was.
-            store.addSession(session, to: taskId, repoId: repo.id, claudeHome: agent.homeVariable != nil ? homeTyped : nil,
+                prompt: prompt, comment: comment, home: takesHome ? homeTyped : "", githubAccount: githubAccount))
+            // A session that took no home says nothing about the project's Claude home, so it is left as it was.
+            store.addSession(session, to: taskId, repoId: repo.id, claudeHome: takesHome ? homeTyped : nil,
                              githubAccount: githubAccount)
             dismiss()
         } catch {
@@ -687,6 +695,33 @@ struct GitHubAccountPicker: View {
     /// The saved account stays selectable even when gh no longer lists it, so it is not silently dropped.
     private var options: [String] {
         selection.isEmpty || accounts.contains(selection) ? accounts : accounts + [selection]
+    }
+}
+
+/// What the start sheets say about a runner that does less than the others.
+enum RunnerNotes {
+    /// For a runner that leaves sending the first message to the user.
+    struct Send: View {
+        let runner: any SessionRunner
+
+        var body: some View {
+            if !runner.capabilities.contains(.startsAlone) {
+                Text("\(runner.label) opens with this message typed in and asks you to confirm the folder. Nothing runs until you send it there. The folder is already a checkout of its own, so leave the app's worktree option off.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// For a runner whose sessions do not take the GitHub account chosen in the sheet.
+    struct Accounts: View {
+        let runner: any SessionRunner
+
+        var body: some View {
+            if !runner.capabilities.contains(.accounts) {
+                Text("Used here for cloning and for reading pull requests. The session itself runs with \(runner.label)'s own login and gh's active account.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
