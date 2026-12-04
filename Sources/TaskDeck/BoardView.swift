@@ -13,6 +13,7 @@ struct BoardView: View {
     @State private var showArchive = false
     @State private var showToday = false
     @State private var showPending = false
+    @State private var showRunning = false
     @State private var showWaiting = false
     /// The window's tab: "overview" (the first page), "board" or "goals". Remembered between launches.
     @AppStorage("mainTab") private var tab = "overview"
@@ -421,6 +422,70 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         }
     }
 
+    /// Running timers: a red button of its own right after "Today", there only while a timer runs,
+    /// so a timer is seen even when its card is scrolled away, filtered out or on another tab.
+    @ToolbarContentBuilder
+    private var runningItem: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) {
+                if !store.runningTasks.isEmpty {
+                    Button { showRunning.toggle() } label: {
+                        // Drawn by hand, like "Time to push".
+                        runningLabel
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
+                            .glassEffect(.regular.tint(Theme.accent).interactive(), in: .capsule)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Running timers")
+                    .popover(isPresented: $showRunning, arrowEdge: .bottom) { runningList }
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .navigation) {
+                if !store.runningTasks.isEmpty {
+                    Button { showRunning.toggle() } label: { runningLabel }
+                        .help("Running timers")
+                        .buttonStyle(.borderedProminent).tint(Theme.accent)
+                        .popover(isPresented: $showRunning, arrowEdge: .bottom) { runningList }
+                }
+            }
+        }
+    }
+
+    /// One timer shows its task and its clock; several show how many.
+    private var runningLabel: some View {
+        let running = store.runningTasks
+        let text = running.count == 1
+            ? Fmt.clock(running[0].currentStretch(now: store.now))
+            : "\(running.count) timers"
+        return HStack(spacing: 6) {
+            Image(systemName: "stopwatch.fill").font(.system(size: 13, weight: .semibold))
+            if running.count == 1 {
+                Text(running[0].title.isEmpty ? running[0].displayRef : running[0].title)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: 160)
+                    .fixedSize()
+            }
+            Text(text).monospacedDigit().fontWeight(.semibold)
+        }
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(running.count == 1
+            ? "Timer running on \(running[0].title): \(text)"
+            : "\(running.count) timers running")
+    }
+
+    private var runningList: some View {
+        RunningTimers { task in
+            showRunning = false
+            showTask(task.id)
+        }
+        .environment(store)
+    }
+
     /// Sync has stopped: an orange circle of its own, drawn by `SyncWarningView`, so the toolbar's
     /// shared glass is hidden around it.
     @ToolbarContentBuilder
@@ -639,6 +704,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                     TodayBreakdown().environment(store)
                 }
             }
+            runningItem
             pendingItem
             syncWarningItem
             // A field of its own instead of the system search item: that one always sits last in the
@@ -1822,6 +1888,55 @@ struct TaskCard: View {
 }
 
 /// Popover of the toolbar's "Today" total: time tracked today, per space.
+/// The running timers, in the popover of the toolbar's timer button: each can be stopped or opened.
+struct RunningTimers: View {
+    @Environment(AppStore.self) private var store
+    let onOpen: (TaskItem) -> Void
+
+    var body: some View {
+        let running = store.runningTasks
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Running timers").font(.headline)
+            if running.isEmpty {
+                Text("No timer is running.").foregroundStyle(.secondary)
+            }
+            ForEach(running) { task in
+                let project = store.project(task.projectId)
+                HStack(spacing: 8) {
+                    Button { onOpen(task) } label: {
+                        HStack(spacing: 8) {
+                            Circle().fill(project?.color ?? .gray).frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(task.title.isEmpty ? "(untitled)" : task.title).lineLimit(1)
+                                Text([project?.name, task.displayRef.isEmpty ? nil : task.displayRef]
+                                        .compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 12)
+                            Text(Fmt.clock(task.currentStretch(now: store.now)))
+                                .monospacedDigit().foregroundStyle(Theme.accent)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open the task")
+                    Button { store.toggleTimer(task.id) } label: {
+                        Image(systemName: "stop.circle.fill").font(.title3).foregroundStyle(Theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Stop the timer")
+                }
+            }
+            if running.count > 1 {
+                Divider()
+                Button("Stop All Timers") { store.stopAll() }.tint(nil)
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+}
+
 struct TodayBreakdown: View {
     @Environment(AppStore.self) private var store
 
