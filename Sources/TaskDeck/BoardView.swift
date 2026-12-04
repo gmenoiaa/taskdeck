@@ -391,38 +391,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         return pending >= 60 ? pending : 0
     }
 
-    /// "Time to push": a pale orange button of its own right after "Today", there only while there is
-    /// time to log. The toolbar item itself always exists; its content comes and goes.
-    @ToolbarContentBuilder
-    private var pendingItem: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .navigation) {
-                if pendingSeconds > 0 {
-                    Button { showPending = true } label: {
-                        // Drawn by hand, like "New task": a tinted button style in the toolbar comes out oversized.
-                        pendingLabel
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                            .glassEffect(.regular.tint(Theme.pending).interactive(), in: .capsule)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Time to push: tracked time that is not on Redmine yet (⌘L)")
-                }
-            }
-            .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .navigation) {
-                if pendingSeconds > 0 {
-                    Button { showPending = true } label: { pendingLabel }
-                        .help("Time to push: tracked time that is not on Redmine yet (⌘L)")
-                        .buttonStyle(.borderedProminent).tint(Theme.pending)
-                }
-            }
-        }
-    }
-
-    /// Running timers: a red button of its own right after "Today", there only while a timer runs,
+    /// Running timers: a red button of its own after the space picker, there only while a timer runs,
     /// so a timer is seen even when its card is scrolled away, filtered out or on another tab.
     @ToolbarContentBuilder
     private var runningItem: some ToolbarContent {
@@ -430,7 +399,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             ToolbarItem(placement: .navigation) {
                 if !store.runningTasks.isEmpty {
                     Button { showRunning.toggle() } label: {
-                        // Drawn by hand, like "Time to push".
+                        // Drawn by hand, like "New task": a tinted button style in the toolbar comes out oversized.
                         runningLabel
                             .padding(.horizontal, 12)
                             .frame(height: 36)
@@ -438,7 +407,9 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("Running timers")
+                    .help(store.runningTasks.count == 1
+                        ? "Timer running: \(store.runningTasks[0].title.isEmpty ? store.runningTasks[0].displayRef : store.runningTasks[0].title)"
+                        : "Running timers")
                     .popover(isPresented: $showRunning, arrowEdge: .bottom) { runningList }
                 }
             }
@@ -447,7 +418,9 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             ToolbarItem(placement: .navigation) {
                 if !store.runningTasks.isEmpty {
                     Button { showRunning.toggle() } label: { runningLabel }
-                        .help("Running timers")
+                        .help(store.runningTasks.count == 1
+                        ? "Timer running: \(store.runningTasks[0].title.isEmpty ? store.runningTasks[0].displayRef : store.runningTasks[0].title)"
+                        : "Running timers")
                         .buttonStyle(.borderedProminent).tint(Theme.accent)
                         .popover(isPresented: $showRunning, arrowEdge: .bottom) { runningList }
                 }
@@ -455,7 +428,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         }
     }
 
-    /// One timer shows its task and its clock; several show how many.
+    /// One timer shows its clock; several show how many. The task's name is in the tooltip and the
+    /// popover: in the button it took too much of the toolbar.
     private var runningLabel: some View {
         let running = store.runningTasks
         let text = running.count == 1
@@ -463,12 +437,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             : "\(running.count) timers"
         return HStack(spacing: 6) {
             Image(systemName: "stopwatch.fill").font(.system(size: 13, weight: .semibold))
-            if running.count == 1 {
-                Text(running[0].title.isEmpty ? running[0].displayRef : running[0].title)
-                    .lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth: 160)
-                    .fixedSize()
-            }
             Text(text).monospacedDigit().fontWeight(.semibold)
         }
         .foregroundStyle(.white)
@@ -486,18 +454,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         .environment(store)
     }
 
-    /// Sync has stopped: an orange circle of its own, drawn by `SyncWarningView`, so the toolbar's
-    /// shared glass is hidden around it.
-    @ToolbarContentBuilder
-    private var syncWarningItem: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .navigation) { SyncWarningView(compact: true) }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .navigation) { SyncWarningView(compact: true) }
-        }
-    }
-
     @ToolbarContentBuilder
     private var searchGap: some ToolbarContent {
         if #available(macOS 26.0, *) {
@@ -505,15 +461,45 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         }
     }
 
-    private var pendingLabel: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "arrow.up.circle").font(.system(size: 14, weight: .semibold))
-            Text(Fmt.short(pendingSeconds)).monospacedDigit().fontWeight(.semibold)
+    /// What is worth a glance but not a place in the toolbar: today's time, the time to push and a
+    /// sync that stopped. The running timer stays in the toolbar, where it is hard to miss.
+    private var statusBar: some View {
+        HStack(spacing: 14) {
+            // With "All spaces", a click shows today's time per space.
+            Button { if filter == nil { showToday.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "clock")
+                    Text("Today: \(Fmt.short(store.trackedToday(now: store.now, project: filter)))").monospacedDigit()
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(filter == nil ? "Show today's time per space" : "Time tracked today in this space")
+            .popover(isPresented: $showToday, arrowEdge: .top) {
+                TodayBreakdown().environment(store)
+            }
+            if pendingSeconds > 0 {
+                Button { showPending = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.circle")
+                        Text("To push: \(Fmt.short(pendingSeconds))").monospacedDigit()
+                    }
+                    .foregroundStyle(Color.orange)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Time to push: tracked time that is not on Redmine yet (⌘L)")
+                .accessibilityLabel("Time to push: \(Fmt.short(pendingSeconds))")
+            }
+            Spacer()
+            SyncWarningView(compact: true)
         }
-        // Orange on the pale fill, exactly like the not-logged chip on a card.
-        .foregroundStyle(Color.orange)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Time to push: \(Fmt.short(pendingSeconds))")
+        .font(.callout)
+        .padding(.horizontal, 14)
+        .frame(height: 26)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 
     /// "New task": a red circle of its own, apart from the gray toolbar group.
@@ -632,6 +618,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             BackdateBanner().frame(maxWidth: 520).padding(.bottom, 16)
                 .animation(.easeOut(duration: 0.2), value: store.backdateOffer)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
         // The menu bar carries the shortcuts, so each shows next to its command there.
         .focusedSceneValue(\.board, BoardActions(
             newTask: newTask,
@@ -688,25 +675,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 .labelsHidden()
                 .help("Overview (⌘1), board (⌘2) or goals (⌘3) of \(store.project(filter)?.name ?? "all spaces")")
             }
-            ToolbarItem(placement: .navigation) {
-                // With "All spaces", a click shows today's time per space.
-                Button { if filter == nil { showToday.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "clock")
-                        Text("Today: \(Fmt.short(store.trackedToday(now: store.now, project: filter)))")
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                }
-                .help(filter == nil ? "Show today's time per space" : "Time tracked today in this space")
-                .popover(isPresented: $showToday, arrowEdge: .bottom) {
-                    TodayBreakdown().environment(store)
-                }
-            }
             runningItem
-            pendingItem
-            syncWarningItem
             // A field of its own instead of the system search item: that one always sits last in the
             // toolbar and takes all the room left, and this one goes before the buttons at a fixed width.
             ToolbarItem(placement: .primaryAction) {
