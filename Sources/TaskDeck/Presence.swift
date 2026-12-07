@@ -74,19 +74,22 @@ extension AppStore {
         return now.timeIntervalSince(since) >= TimeInterval(max(1, notify.noTimerMinutes)) * 60
     }
 
-    /// The card the user is most likely on, going by the agents: one working, or waiting for them.
+    /// The card the user is most likely on, going by the agents: one working, or waiting for them,
+    /// or last one waiting on its own work, which can go on for hours with nobody near it.
     private var likelyTask: TaskItem? {
         var waiting: TaskItem?
+        var monitoring: TaskItem?
         for task in tasks where !task.archived && role(of: task.status) != .done {
             for session in sessions(of: task) {
                 switch status(of: session)?.kind {
                 case .working: return task
                 case .yourTurn: if waiting == nil { waiting = task }
+                case .monitoring: if monitoring == nil { monitoring = task }
                 default: break
                 }
             }
         }
-        return waiting
+        return waiting ?? monitoring
     }
 
     /// Once per sitting without a timer, and again every half hour while it lasts.

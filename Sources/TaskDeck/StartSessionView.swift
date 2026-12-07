@@ -741,6 +741,8 @@ struct SessionBadge: View {
         if agentOnly, status?.isAboutPullRequest == true { return .secondary }
         switch status?.kind {
         case .working: return .blue
+        // Busy without the user, like working, but apart from it: nothing is being written.
+        case .monitoring: return .teal
         // Orange is the app's "needs you" colour, as on the not-logged-time chip.
         case .yourTurn: return .orange
         // As on GitHub: open is green, merged purple.
@@ -752,7 +754,9 @@ struct SessionBadge: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "terminal").font(.system(size: 9, weight: .bold))
+            // A compact badge has no word, so monitoring gets a sign of its own.
+            Image(systemName: status?.kind == .monitoring ? "waveform.path.ecg" : "terminal")
+                .font(.system(size: 9, weight: .bold))
             if compact || (agentOnly && status?.isAboutPullRequest == true) {
                 // With a pull request the agent is idle: the icon is enough to say "the session".
                 EmptyView()
@@ -862,6 +866,9 @@ struct SessionsList: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         } else if let status, status.kind == .working, let tool = status.tool {
                             Text("Running \(tool)…").font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let status, status.kind == .monitoring, let watching = status.watching {
+                            Text("Waits on: \(watching)").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     Spacer(minLength: 8)
