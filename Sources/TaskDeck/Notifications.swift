@@ -190,7 +190,10 @@ extension AppStore {
             for session in sessions(of: task) where !session.isRemote {
                 guard let id = session.worktreeId, let status = status(of: session) else { continue }
                 seen[id] = status.kind
-                guard let before = sessionKinds[id], before != status.kind, before == .working else { continue }
+                // From monitoring too: the agent may end there without working again. Going
+                // into it is no stop, the agent carries on by itself.
+                guard let before = sessionKinds[id], before != status.kind,
+                      before == .working || before == .monitoring else { continue }
                 switch status.kind {
                 case .yourTurn, .prOpen, .idle:
                     stopped = true
@@ -207,7 +210,7 @@ extension AppStore {
                     } else {
                         Notifier.send(kind: .sessions, title: title, body: label(task), session: session, link: link)
                     }
-                case .working, .gone, .prMerged, .prClosed:
+                case .working, .monitoring, .gone, .prMerged, .prClosed:
                     break
                 }
             }

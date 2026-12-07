@@ -1416,22 +1416,23 @@ final class AppStore {
     }
 
     /// The session a card should show: one that waits for the user first, then one that is working,
-    /// otherwise the newest.
+    /// then one that waits on its own work, otherwise the newest.
     func headlineSession(of task: TaskItem) -> AgentSession? {
         let sessions = sessions(of: task)
         return sessions.last { status(of: $0)?.kind == .yourTurn }
             ?? sessions.last { status(of: $0)?.kind == .working }
+            ?? sessions.last { status(of: $0)?.kind == .monitoring }
             ?? sessions.last
     }
 
     /// The task's worktrees that can be removed now: Orca answered, the worktree is still there,
-    /// and no agent is working in it.
+    /// and no agent is working in it or waiting there on something it left running.
     func removableSessions(of task: TaskItem) -> [AgentSession] {
         sessions(of: task).filter { session in
             guard let id = session.worktreeId, let runner = Runners.of(session),
                   runner.capabilities.contains(.removeWorktree), runner.canRemove(worktreeId: id),
                   let kind = status(of: session)?.kind else { return false }
-            return kind != .gone && kind != .working
+            return kind != .gone && kind != .working && kind != .monitoring
         }
     }
 

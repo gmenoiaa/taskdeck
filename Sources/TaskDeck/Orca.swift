@@ -183,20 +183,40 @@ struct OrcaRunner: SessionRunner {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
-    private static func status(of row: [String: Any]) -> SessionStatus {
+    static func status(of row: [String: Any]) -> SessionStatus {
         let agents = row["agents"] as? [[String: Any]] ?? []
         let pr = row["linkedPR"] as? [String: Any]
         let prNumber = pr?["number"] as? Int
+        // Orca reports a draft as a state of its own; it is an open pull request all the same.
+        let draft = pr?["state"] as? String == "draft"
+        func newest(_ list: [[String: Any]]) -> [String: Any]? {
+            list.max { ($0["updatedAt"] as? Double ?? 0) < ($1["updatedAt"] as? Double ?? 0) }
+        }
+        func said(_ agent: [String: Any]?) -> String? {
+            (agent?["lastAssistantMessage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
 
         // Orca lists an agent only when its own launcher started it. An agent started by a typed
         // command (a session with a Claude home or GitHub account) has no entry, so the worktree's
         // own status and unread mark are read as well.
-        let busy = agents.first { $0["state"] as? String == "working" }
-        if busy != nil || row["status"] as? String == "working" {
-            return SessionStatus(kind: .working, tool: busy?["toolName"] as? String, prNumber: prNumber)
+        let active = agents.filter { $0["state"] as? String == "working" }
+        if !active.isEmpty || row["status"] as? String == "working" {
+            // A turn that ended with a shell or a monitor still running stays "working" to Orca,
+            // in a mode of its own. One agent really working makes the worktree working.
+            let busy = active.first { $0["workingMode"] as? String != "monitoring" }
+            let monitoring = active.isEmpty ? row["workingMode"] as? String == "monitoring" : busy == nil
+            guard monitoring else {
+                return SessionStatus(kind: .working, tool: busy?["toolName"] as? String, prNumber: prNumber)
+            }
+            // The tool Orca still names is the last one the turn ran, not what is running now.
+            let watcher = newest(active)
+            let note = ((watcher?["programStatus"] as? [String: Any])?["message"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return SessionStatus(kind: .monitoring, watching: (note ?? "").isEmpty ? nil : note,
+                                 lastMessage: said(watcher), prNumber: prNumber, prDraft: draft)
         }
-        let latest = agents.max { ($0["updatedAt"] as? Double ?? 0) < ($1["updatedAt"] as? Double ?? 0) }
-        let message = (latest?["lastAssistantMessage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let latest = newest(agents)
+        let message = said(latest)
         // A worktree that stopped is waiting for an answer until the user has looked at it in Orca.
         // Any agent state other than "done" (a question, a permission prompt) also needs the user.
         let stoppedUnseen = row["unread"] as? Bool == true
@@ -205,8 +225,6 @@ struct OrcaRunner: SessionRunner {
             return SessionStatus(kind: .yourTurn, lastMessage: message, prNumber: prNumber)
         }
         let kind: SessionStatus.Kind
-        // Orca reports a draft as a state of its own; it is an open pull request all the same.
-        let draft = pr?["state"] as? String == "draft"
         switch pr?["state"] as? String {
         case "open", "draft": kind = .prOpen
         case "merged": kind = .prMerged

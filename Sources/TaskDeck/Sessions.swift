@@ -74,10 +74,14 @@ struct SessionWorktree: Hashable {
 /// What a runner says about a session's worktree right now. Never saved: the runner is the source of truth.
 struct SessionStatus: Hashable {
     /// Raw values are saved in the host records other Macs read; never rename one.
-    enum Kind: String, Codable { case working, yourTurn, prOpen, prMerged, prClosed, idle, gone }
+    /// `monitoring` is a turn that ended with something still running in the background (a
+    /// shell, a monitor): the agent is not working, and it carries on by itself when that ends.
+    enum Kind: String, Codable { case working, monitoring, yourTurn, prOpen, prMerged, prClosed, idle, gone }
     var kind: Kind
     /// The tool the agent is running, while it works.
     var tool: String?
+    /// What it waits on while monitoring, in the runner's words: "1 monitor still running".
+    var watching: String?
     /// The end of the agent's last answer, once it stopped.
     var lastMessage: String?
     /// The question or permission the agent is stopped on, when its transcript ends on one.
@@ -102,6 +106,9 @@ struct SessionStatus: Hashable {
     }
 
     var isAboutPullRequest: Bool { kind == .prOpen || kind == .prMerged || kind == .prClosed }
+
+    /// The agent goes on without the user: it works, or waits on something it left running.
+    var isBusy: Bool { kind == .working || kind == .monitoring }
 
     /// A few lines saying why the session stopped, for a notification or a list row: what it
     /// asks for, or else the part of its last answer that says most.
@@ -130,6 +137,7 @@ struct SessionStatus: Hashable {
     var label: String {
         switch kind {
         case .working: return "Working"
+        case .monitoring: return "Monitoring"
         case .yourTurn: return "Your turn"
         case .prOpen: return (prDraft ? "Draft " : "") + (prNumber.map { "PR #\($0)" } ?? "PR open")
         case .prMerged: return "Merged"
@@ -142,6 +150,9 @@ struct SessionStatus: Hashable {
     var detail: String {
         switch kind {
         case .working: return tool.map { "The agent is working (\($0))." } ?? "The agent is working."
+        case .monitoring:
+            return "The agent finished its turn and waits on something it left running"
+                + (watching.map { " (\($0))" } ?? "") + ". It carries on by itself when that ends."
         case .yourTurn: return "The agent stopped and you have not looked at it yet."
         case .prOpen: return prDraft ? "A draft pull request is open for this worktree." : "A pull request is open for this worktree."
         case .prMerged: return "The pull request was merged."

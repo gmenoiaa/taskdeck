@@ -31,13 +31,13 @@ extension AppStore {
         return !queueWaiting.isEmpty
     }
 
-    /// Sessions the queue started that still hold a slot: working, or started so recently that Orca
-    /// may not show them as working yet.
+    /// Sessions the queue started that still hold a slot: working, waiting on something they left
+    /// running, or started so recently that Orca may not show them as working yet.
     private var queueBusy: Int {
         tasks.flatMap { $0.sessions ?? [] }.filter { session in
             guard session.queued == true else { return false }
             if Date().timeIntervalSince(session.startedAt) < 120 { return true }
-            return status(of: session)?.kind == .working
+            return status(of: session)?.isBusy == true
         }.count
     }
 

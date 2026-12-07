@@ -426,17 +426,19 @@ struct OverviewView: View {
         let rows = sessionRows
         let waiting = rows.filter { $0.status.kind == .yourTurn }
         let working = rows.filter { $0.status.kind == .working }
-        // A session that is working or waiting is listed there, even when it also has an open pull request.
+        let monitoring = rows.filter { $0.status.kind == .monitoring }
+        // A session that is working, monitoring or waiting is listed there, even when it also has an open pull request.
         let open = rows.filter { $0.status.kind == .prOpen }
         section(.sessions) {
             if store.sessionStatuses == nil {
                 Text("\(store.runner(for: nil).label) is not answering, so session status is unknown.").foregroundStyle(.secondary)
-            } else if waiting.isEmpty && working.isEmpty && open.isEmpty {
-                Text(rows.isEmpty ? "No task on the board has a session." : "Nothing is waiting for you, working, or open for review.")
+            } else if waiting.isEmpty && working.isEmpty && monitoring.isEmpty && open.isEmpty {
+                Text(rows.isEmpty ? "No task on the board has a session." : "Nothing is waiting for you, working, monitoring, or open for review.")
                     .foregroundStyle(.secondary)
             } else {
                 group("Waiting for you", waiting)
                 group("Working", working)
+                group("Monitoring", monitoring)
                 group("Open pull requests", open)
             }
         }

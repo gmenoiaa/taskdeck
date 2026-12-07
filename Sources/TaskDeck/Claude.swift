@@ -275,6 +275,7 @@ enum Claude {
     static func sessionState(_ kind: SessionStatus.Kind) -> String {
         switch kind {
         case .working: return "working"
+        case .monitoring: return "waiting on something it left running in the background, not on the developer"
         case .yourTurn: return "waiting for the developer"
         case .prOpen: return "pull request open"
         case .prMerged: return "pull request merged"

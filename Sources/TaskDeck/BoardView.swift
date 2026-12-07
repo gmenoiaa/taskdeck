@@ -64,6 +64,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         switch filter {
         case .timer: return task.isRunning
         case .working: return session(.working)
+        case .monitoring: return session(.monitoring)
         case .yourTurn: return session(.yourTurn)
         case .prOpen: return session(.prOpen) || task.pullRequestList.contains(where: \.isOpen)
         case .session: return !store.sessions(of: task).isEmpty
@@ -844,12 +845,13 @@ struct SessionBadges: View {
 
 /// The quick filters beside the search field.
 enum BoardFilter: String, CaseIterable, Identifiable {
-    case timer, working, yourTurn, prOpen, session, noEstimate, due
+    case timer, working, monitoring, yourTurn, prOpen, session, noEstimate, due
     var id: String { rawValue }
     var label: String {
         switch self {
         case .timer: return "Timer running"
         case .working: return "Agent working"
+        case .monitoring: return "Agent monitoring"
         case .yourTurn: return "Your turn"
         case .prOpen: return "Pull request open"
         case .session: return "Has an agent session"

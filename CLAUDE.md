@@ -121,6 +121,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   (`Project.sessionRunner` / `sessionAgent`), then app default. `gh` and `git` calls live in
   `GitHub.swift`, not in a runner. `Project.orcaRepoIds` are Orca's own ids and mean nothing to
   another runner; other runners' ticked repositories are in `Project.runnerRepoIds`.
+- A session whose turn ended with a shell or a monitor still running is `monitoring`, not
+  `working` (Orca's `workingMode`; `SessionStatus.isBusy` is either). Like a working one it holds
+  its queue slot, cannot be removed and tells nothing when it gets there; like a stopped one its
+  transcript, last answer and pull request are read. Only Orca reports it so far.
 - `ClaudeCodeRunner` runs `claude --bg --worktree <name>` in the repository and reads
   `claude agents --json --all` (per Claude home) for status; never parse `~/.claude/jobs` or the
   daemon's files, which Claude Code calls internal. Its worktree ids are `claude-code:<short id>`

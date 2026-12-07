@@ -11,6 +11,7 @@ struct PublishedSession: Codable, Equatable {
     var startedAt: Date
     var kind: SessionStatus.Kind
     var tool: String?
+    var watching: String?
     var lastMessage: String?
     var ask: String?
     var prNumber: Int?
@@ -26,6 +27,7 @@ struct PublishedSession: Codable, Equatable {
         startedAt = session.startedAt
         kind = status?.kind ?? .idle
         tool = status?.tool
+        watching = status?.watching.map { String($0.prefix(200)) }
         lastMessage = status?.lastMessage.map { String($0.prefix(4000)) }
         ask = status?.ask.map { String($0.prefix(1000)) }
         prNumber = status?.prNumber
@@ -41,7 +43,7 @@ struct PublishedSession: Codable, Equatable {
     }
 
     var status: SessionStatus {
-        SessionStatus(kind: kind, tool: tool, lastMessage: lastMessage, ask: ask, prNumber: prNumber,
+        SessionStatus(kind: kind, tool: tool, watching: watching, lastMessage: lastMessage, ask: ask, prNumber: prNumber,
                       prDraft: prDraft ?? false, prURL: prURL)
     }
 }
