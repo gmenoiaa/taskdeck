@@ -1,7 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// Ticket data fetched live from the tracker (Redmine, Jira or GitHub).
+/// A task's details: its ticket, fetched live from the tracker (Redmine, Jira or GitHub), and what
+/// the app keeps about it (sessions, pull requests, time, notes). A task with no ticket yet shows
+/// its own description in the ticket's place.
 struct IssueDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -17,6 +19,7 @@ struct IssueDetailView: View {
     @State private var tab = Tab.ticket
     @State private var showLog = false
     @State private var showSession = false
+    @State private var creatingTicket = false
     @State private var editing: TaskItem?
     @State private var confirmDelete = false
     @State private var copied = false
@@ -51,6 +54,9 @@ struct IssueDetailView: View {
     private var task: TaskItem? { store.task(taskId) }
     private var project: Project? { store.project(task?.projectId) }
     private var isRedmine: Bool { project?.kind == .redmine }
+    /// No ticket to fetch: the task lives in the app only, with a description of its own.
+    private var isLocal: Bool { task.map { !TicketFetcher.canFetch(project: project, task: $0) } ?? true }
+    private var canCreateTicket: Bool { isLocal && task?.ref.isEmpty == true && project.map { $0.kind != .other } == true }
     private var myHours: Double { myEntries.reduce(0) { $0 + $1.hours } }
     private var sessionCount: Int { task.map { store.sessions(of: $0).count } ?? 0 }
     private var pullRequestCount: Int { task?.pullRequestList.count ?? 0 }
@@ -65,7 +71,8 @@ struct IssueDetailView: View {
             header
             Picker("View", selection: $tab) {
                 Text("Description").tag(Tab.ticket)
-                Text(detail == nil ? "Comments" : "Comments (\(comments.count))").tag(Tab.comments)
+                // Comments live on the ticket.
+                if !isLocal { Text(detail == nil ? "Comments" : "Comments (\(comments.count))").tag(Tab.comments) }
                 // Only there when the task has sessions.
                 if sessionCount > 0 { Text("Sessions (\(sessionCount))").tag(Tab.sessions) }
                 // "PRs": a segmented control gives every tab the width of its longest label, and
@@ -87,7 +94,14 @@ struct IssueDetailView: View {
                     }
                     switch tab {
                     case .ticket:
-                        if let detail {
+                        if isLocal {
+                            let text = (task?.draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            if text.isEmpty {
+                                Text("No description. Edit the task to write one.").foregroundStyle(.secondary)
+                            } else {
+                                MarkdownView(text: text)
+                            }
+                        } else if let detail {
                             if explaining || !explanation.isEmpty || explainError != nil { explanationBox }
                             // No heading: the tab already says what this is.
                             let text = detail.description.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -147,31 +161,39 @@ struct IssueDetailView: View {
             .softScrollEdges()
             .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
-                Button { Task { await explain() } } label: {
-                    HStack(spacing: 6) {
-                        ZStack {
-                            Image(systemName: "sparkles").opacity(explaining ? 0 : 1)
-                            if explaining { ProgressView().controlSize(.small) }
+                // Explaining is for a ticket somebody else wrote.
+                if !isLocal {
+                    Button { Task { await explain() } } label: {
+                        HStack(spacing: 6) {
+                            ZStack {
+                                Image(systemName: "sparkles").opacity(explaining ? 0 : 1)
+                                if explaining { ProgressView().controlSize(.small) }
+                            }
+                            Text(explanation.isEmpty ? "Explain" : "Explain again")
                         }
-                        Text(explanation.isEmpty ? "Explain" : "Explain again")
                     }
+                    .disabled(explaining || detail == nil)
+                    .help("Ask Claude to explain this ticket in simple words (ASD-STE100 style)")
                 }
-                .disabled(explaining || detail == nil)
-                .help("Ask Claude to explain this ticket in simple words (ASD-STE100 style)")
                 if Runners.anyAvailable {
                     Button { showSession = true } label: {
                         Label("Start session", systemImage: "terminal")
                     }
                     // Wait for the ticket so the agent gets its full text, not only the title.
                     .disabled(loading)
-                    .help("Start an agent on this ticket in a new \(store.runner(for: project).label) worktree")
+                    .help("Start an agent on this \(isLocal ? "task" : "ticket") in a new \(store.runner(for: project).label) worktree")
+                }
+                if canCreateTicket, let project {
+                    Button("Create in \(project.kind.label)…") { creatingTicket = true }
+                        .disabled(task?.title.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+                        .help("Creates the task's ticket in \(project.kind.label) from its title and description.")
                 }
                 Button { editing = task } label: { Label("Edit", systemImage: "pencil") }
                     .help("Change the task's title, space, ticket or time")
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete…", systemImage: "trash") }
                     .help("Delete the task from the board. The ticket in the tracker is not touched.")
                 Spacer()
-                if isRedmine {
+                if isRedmine, !isLocal {
                     Button("Log time…") { showLog = true }
                 }
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -187,7 +209,7 @@ struct IssueDetailView: View {
     /// a letter for each button at the bottom.
     private func key(_ event: NSEvent, _: Bool) -> Bool {
         guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, !showEstimates else { return false }
-        var tabs: [Tab] = [.ticket, .comments]
+        var tabs: [Tab] = isLocal ? [.ticket] : [.ticket, .comments]
         if sessionCount > 0 { tabs.append(.sessions) }
         if showsPullRequests { tabs.append(.pullRequests) }
         tabs += [.time, .notes]
@@ -213,10 +235,10 @@ struct IssueDetailView: View {
             guard Runners.anyAvailable, !loading else { return false }
             showSession = true
         case "l":
-            guard isRedmine else { return false }
+            guard isRedmine, !isLocal else { return false }
             showLog = true
         case "x":
-            guard !explaining, detail != nil else { return false }
+            guard !explaining, detail != nil, !isLocal else { return false }
             Task { await explain() }
         case "o":
             guard let link = task.flatMap({ URL(string: $0.url) }), link.scheme != nil else { return false }
@@ -232,7 +254,7 @@ struct IssueDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if loading && detail == nil {
+            if loading && detail == nil && !isLocal {
                 // The first load: nothing else until everything can be shown at once.
                 loadingView.padding(.top, -60).frame(maxHeight: .infinity)
                 HStack {
@@ -283,6 +305,19 @@ struct IssueDetailView: View {
         }
         .onChange(of: showsPullRequests) { _, shown in
             if !shown, tab == .pullRequests { tab = .ticket }
+        }
+        // Its ticket was created, or taken away in the editor.
+        .onChange(of: isLocal) { _, local in
+            if local {
+                detail = nil
+                error = nil
+                if tab == .comments { tab = .ticket }
+            } else {
+                Task { await load() }
+            }
+        }
+        .sheet(isPresented: $creatingTicket) {
+            CreateTicketView(taskId: taskId).environment(store)
         }
         .onChange(of: task == nil) { _, gone in
             if gone { dismiss() }
@@ -449,7 +484,7 @@ struct IssueDetailView: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .help("Copy the link")
                 } else {
-                    Text(name).font(.callout).foregroundStyle(.secondary)
+                    Text(name.isEmpty && isLocal ? "No ticket yet" : name).font(.callout).foregroundStyle(.secondary)
                 }
                 // The first load has its own spinner in the middle of the sheet.
                 if changing || (loading && detail != nil) {
@@ -458,12 +493,12 @@ struct IssueDetailView: View {
                 }
                 Spacer()
             }
-            Text(detail?.subject ?? task?.title ?? "").font(.title3.weight(.semibold))
+            Text((isLocal ? nil : detail?.subject) ?? task?.title ?? "").font(.title3.weight(.semibold))
                 .textSelection(.enabled)
                 .contextMenu {
                     if let link = task.flatMap({ URL(string: $0.url) }), link.scheme != nil { linkMenu(link) }
                 }
-            if let detail { facts(detail) }
+            if let detail, !isLocal { facts(detail) }
             if let changeError {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Label(changeError, systemImage: "exclamationmark.triangle")
@@ -1005,7 +1040,7 @@ struct IssueDetailView: View {
     }
 
     private func load(keepingChangeError: Bool = false) async {
-        guard let task, let project else {
+        guard let task, let project, TicketFetcher.canFetch(project: project, task: task) else {
             loading = false
             return
         }

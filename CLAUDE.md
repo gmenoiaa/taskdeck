@@ -109,6 +109,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   is not started twice. Each Mac publishes its runners, agents and repository names in its host
   record (`HostState.runners`); a Mac without that list is not offered.
 - `swift test` runs the tests in `Tests/TaskDeckTests`.
+- Every saved task opens in the details sheet (`IssueDetailView`), with or without a ticket. One
+  with no ticket to fetch (`isLocal`) shows its own description (`TaskItem.draft`) in the
+  ticket's place and has no Comments tab; its sessions, pull requests, time and notes are the
+  same. The editor (`TaskEditor`) is for the title, space, ticket and description, and has no
+  notes. A session started on a task with no ticket gets that description as the ticket text.
 - The user sees "spaces"; in code and in `data.json` a space is still a `Project` (`projects`,
   `projectId`). Keep the old names in code so existing files load, and write "space" in UI text.
 - A task's pull requests are saved on it (`TaskItem.pullRequests`). `recordPullRequests` adds what

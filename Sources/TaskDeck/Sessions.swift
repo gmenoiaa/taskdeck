@@ -444,12 +444,22 @@ enum Sessions {
         if let detail {
             parts.append("<ticket>\n\(Claude.ticketText(task: task, project: project, detail: detail))\n</ticket>")
         } else {
-            var lines = ["Ticket: \(task.displayRef)", "Title: \(task.title)"]
+            var lines = localTicket(task)
             if !task.url.isEmpty { lines.append("Link: \(task.url)") }
             parts.append("<ticket>\n\(lines.joined(separator: "\n"))\n</ticket>")
         }
         if detail != nil, !task.url.isEmpty { parts.append("Ticket link: \(task.url)") }
         return parts.joined(separator: "\n\n")
+    }
+
+    /// A task as the agent gets it when its ticket was not read. One with no ticket yet has a
+    /// description of its own, written in the app, and that is the work to do.
+    static func localTicket(_ task: TaskItem) -> [String] {
+        var lines = task.ref.isEmpty ? [] : ["Ticket: \(task.displayRef)"]
+        lines.append("Title: \(task.title)")
+        let draft = (task.draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if task.ref.isEmpty, !draft.isEmpty { lines.append("Description:\n\(draft)") }
+        return lines
     }
 
     /// What a space's own first message can contain, with what each one becomes.
@@ -468,13 +478,13 @@ enum Sessions {
         if let detail {
             ticket = "<ticket>\n\(Claude.ticketText(task: task, project: project, detail: detail))\n</ticket>"
         } else {
-            ticket = "<ticket>\nTicket: \(task.displayRef)\nTitle: \(task.title)\n</ticket>"
+            ticket = "<ticket>\n\(localTicket(task).joined(separator: "\n"))\n</ticket>"
         }
         let values = [
             "{ref}": task.ref,
             "{title}": detail?.subject ?? task.title,
             "{url}": task.url,
-            "{description}": detail?.description ?? "",
+            "{description}": detail?.description ?? task.draft ?? "",
             "{ticket}": ticket,
         ]
         var result = ""
