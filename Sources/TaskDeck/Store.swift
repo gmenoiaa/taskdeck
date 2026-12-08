@@ -1490,6 +1490,26 @@ final class AppStore {
     }
 
     /// Forgets a session here. The worktree and its branch stay in the runner.
+    /// Whether a session can be stopped from here: this Mac's own, in a runner that stops
+    /// sessions, with an agent working in it or waiting on something it left running.
+    func canStop(_ session: AgentSession) -> Bool {
+        guard session.worktreeId != nil, let runner = Runners.of(session), runner.capabilities.contains(.stop) else { return false }
+        return status(of: session)?.isBusy == true
+    }
+
+    /// Stops a session's agent and reads the statuses again, so the row can offer to remove it.
+    /// Returns the runner's reason when it refused.
+    func stop(_ session: AgentSession) async -> String? {
+        guard let runner = Runners.of(session) else { return "This session runs on another Mac." }
+        do {
+            try await runner.stop(session)
+        } catch {
+            return error.localizedDescription
+        }
+        await refreshSessionStatuses(force: true)
+        return nil
+    }
+
     func removeSession(_ sessionId: UUID, from id: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
         tasks[i].sessions?.removeAll { $0.id == sessionId }

@@ -144,6 +144,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
 - A stopped session of this Mac that works again was answered (`AppStore.wasAnswered`); if its
   task has no timer running, a banner offers Start Timer, at most every half hour per task. It
   follows the "Remind me when I work with no timer" setting.
+- A working or monitoring session of this Mac has a Stop button where its runner has the `stop`
+  capability (`SessionRunner.stop`, `AppStore.canStop`); only `ClaudeCodeRunner` so far, with
+  `claude stop`, which keeps the conversation and the worktree. It is what makes a session
+  started by mistake removable: a busy one is never offered for removal.
 - `ClaudeCodeRunner` runs `claude --bg --worktree <name>` in the repository and reads
   `claude agents --json --all` (per Claude home) for status; never parse `~/.claude/jobs` or the
   daemon's files, which Claude Code calls internal. Its worktree ids are `claude-code:<short id>`

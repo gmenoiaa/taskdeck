@@ -235,6 +235,8 @@ struct RunnerCapabilities: OptionSet, Hashable, Sendable {
     static let accounts = RunnerCapabilities(rawValue: 1 << 5)
     /// A running session can be sent another message from here.
     static let message = RunnerCapabilities(rawValue: 1 << 6)
+    /// A working session can be stopped from here, keeping its conversation and its worktree.
+    static let stop = RunnerCapabilities(rawValue: 1 << 7)
 }
 
 /// Everything a session is started with.
@@ -285,6 +287,8 @@ protocol SessionRunner: Sendable {
     func reveal(_ session: AgentSession) async
     /// Sends the agent of a session another message, as if typed there, when `message` is a capability.
     func send(_ text: String, to session: AgentSession) async throws
+    /// Stops the agent of a session where it is, when `stop` is a capability. The worktree stays.
+    func stop(_ session: AgentSession) async throws
     /// Deletes a worktree's checkout. Without `force` one with uncommitted changes is refused.
     func removeWorktree(id: String, force: Bool) async throws
     /// Whether this worktree is a checkout made for a ticket, which may be removed from here.
@@ -293,6 +297,10 @@ protocol SessionRunner: Sendable {
 
 extension SessionRunner {
     var promptLimit: Int? { nil }
+
+    func stop(_ session: AgentSession) async throws {
+        throw ToolFailure.failed("\(label) cannot stop a session from here.")
+    }
 
     func send(_ text: String, to session: AgentSession) async throws {
         throw ToolFailure.failed("\(label) takes no message for a session that is already running.")
