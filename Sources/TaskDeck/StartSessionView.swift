@@ -851,6 +851,9 @@ struct SessionsList: View {
     @Environment(AppStore.self) private var store
     let taskId: UUID
     @State private var removing: [TaskWorktree] = []
+    @State private var stopping: AgentSession?
+    @State private var stoppingIds: Set<UUID> = []
+    @State private var stopFailure: String?
 
     private static let started: DateFormatter = {
         let f = DateFormatter()
@@ -896,6 +899,17 @@ struct SessionsList: View {
                         Button("Open over SSH") { Task { await Runners.reveal(session) } }
                             .help("Opens it in a terminal here, attached on \(store.hostName(session.host)) over SSH.")
                     }
+                    // A working session cannot be removed, so without this one started by mistake
+                    // could only be ended in the runner itself.
+                    if stoppingIds.contains(session.id) {
+                        ProgressView().controlSize(.small).help("Stopping the session in \(runner)…")
+                    } else if store.canStop(session) {
+                        Button { stopping = session } label: {
+                            Image(systemName: "stop.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Stop the agent in \(runner). The worktree stays, and can then be removed.")
+                    }
                     if let id = session.worktreeId, store.removingWorktrees.contains(id) {
                         ProgressView().controlSize(.small).help("Removing the worktree in \(runner)…")
                     } else if let task = store.task(taskId), store.removableSessions(of: task).contains(session) {
@@ -920,6 +934,25 @@ struct SessionsList: View {
             }
         }
         .removingWorktrees($removing)
+        .confirmationDialog("Stop “\(stopping?.name ?? "")”?", isPresented: Binding(
+            get: { stopping != nil }, set: { if !$0 { stopping = nil } }), presenting: stopping) { session in
+            Button("Stop Session", role: .destructive) {
+                stoppingIds.insert(session.id)
+                Task {
+                    stopFailure = await store.stop(session)
+                    stoppingIds.remove(session.id)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { session in
+            Text("The agent stops where it is. \(Runners.label(of: session)) keeps the conversation and the worktree, so the session can be opened again or removed.")
+        }
+        .alert("The session was not stopped", isPresented: Binding(
+            get: { stopFailure != nil }, set: { if !$0 { stopFailure = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(stopFailure ?? "")
+        }
     }
 
     private func agentLabel(_ session: AgentSession) -> String {

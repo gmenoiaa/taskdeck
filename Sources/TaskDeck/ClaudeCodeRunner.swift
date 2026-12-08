@@ -7,7 +7,7 @@ struct ClaudeCodeRunner: SessionRunner {
     static let id = "claude-code"
     var id: String { Self.id }
     let label = "Claude Code"
-    let capabilities: RunnerCapabilities = [.reveal, .removeWorktree, .addRepository, .startsAlone, .accounts]
+    let capabilities: RunnerCapabilities = [.reveal, .removeWorktree, .addRepository, .startsAlone, .accounts, .stop]
     let agents: [AgentKind] = [.claude]
     let unavailableHint = "The claude command was not found. Install Claude Code."
 
@@ -171,6 +171,19 @@ struct ClaudeCodeRunner: SessionRunner {
     }
 
     func canRemove(worktreeId: String) -> Bool { Self.parse(worktreeId) != nil }
+
+    /// `claude stop`: the agent stops where it is. Claude Code keeps the conversation, and the
+    /// session and its worktree stay listed, so it can be opened again or removed.
+    func stop(_ session: AgentSession) async throws {
+        guard let claude = ClaudeCode.executable else { throw ToolFailure.failed(unavailableHint) }
+        guard let id = session.worktreeId, let (short, home) = Self.parse(id) else {
+            throw ToolFailure.failed("Not a Claude Code session.")
+        }
+        let reply = try await Shell.run(claude, ["stop", short], environment: try ClaudeCode.environment(home: home), timeout: 60)
+        guard reply.status == 0 else {
+            throw ToolFailure.failed(Self.plain(String(data: reply.out + reply.err, encoding: .utf8) ?? "", reply))
+        }
+    }
 
     /// `claude rm`: the session leaves the list and its worktree goes. It refuses a worktree with
     /// work that is not pushed and names what to pass to remove it anyway; `force` passes that.
