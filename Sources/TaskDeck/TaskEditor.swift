@@ -45,8 +45,8 @@ struct TaskEditor: View {
 
     private var isNew: Bool { store.task(task.id) == nil }
     private var project: Project? { store.project(task.projectId) }
-    /// A task with a ticket has the details sheet, where its notes and time already live.
-    /// Showing them here too made two places to edit the same thing.
+    /// A task with a ticket has its time in the details sheet, which has the tracker's hours
+    /// beside it. One without keeps it here, where time can also be added by hand.
     private var hasDetails: Bool {
         !isNew && TicketFetcher.canFetch(project: store.project(original.projectId), task: original)
     }
@@ -111,11 +111,8 @@ struct TaskEditor: View {
                             }
                         }
                     }
-                    // No column: a card is placed and moved on the board. No notes on a new task
-                    // either: creating one is a ticket and a name, the rest comes after.
-                    if !isNew && !hasDetails {
-                        NotesEditor(notes: $task.noteList, review: project?.review)
-                    }
+                    // No column: a card is placed and moved on the board. No notes either: they
+                    // are in the details sheet, and two places edited the same thing.
                 }
 
                 if isLocal {
@@ -199,7 +196,7 @@ struct TaskEditor: View {
             Text("Its tracked time is deleted too. This cannot be undone.")
         }
         // The goal picker adds a row, once there is a goal to pick.
-        .frame(minHeight: (isLocal ? (isNew ? 600 : 720) : (isNew || hasDetails ? 230 : 440)) + (store.goals.isEmpty ? 0 : 40))
+        .frame(minHeight: (isLocal ? (isNew ? 600 : 680) : (isNew || hasDetails ? 230 : 400)) + (store.goals.isEmpty ? 0 : 40))
         // The task was saved before this opened; whatever happens there, this sheet's copy is old.
         .sheet(isPresented: $sendingToTracker, onDismiss: { dismiss() }) {
             CreateTicketView(taskId: task.id).environment(store)
@@ -235,7 +232,7 @@ struct TaskEditor: View {
             task.dueDate = live.dueDate
             // A reminder may have come due, or been snoozed from its banner, meanwhile.
             task.reminders = live.reminders
-            if hasDetails { task.noteList = live.noteList }
+            task.noteList = live.noteList
             let before = Dictionary(uniqueKeysWithValues: original.entries.map { ($0.id, $0) })
             let draft = Dictionary(uniqueKeysWithValues: task.entries.map { ($0.id, $0) })
             let kept = live.entries.compactMap { entry -> TimeEntry? in

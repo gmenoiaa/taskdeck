@@ -227,8 +227,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     }
 
     private func openCard(_ task: TaskItem) {
-        // Without an integration there are no details to fetch: open the editor.
-        if TicketFetcher.canFetch(project: store.project(task.projectId), task: task) { details = task } else { editing = task }
+        details = task
     }
 
     /// Handles a key pressed in the main window while no text is being typed. True when used.
@@ -1740,13 +1739,10 @@ struct TaskCard: View {
         .contentShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .onTapGesture(count: 2) {
-            // Without an integration there are no details to fetch: open the editor.
-            if TicketFetcher.canFetch(project: project, task: task) { onDetails() } else { onEdit() }
-        }
+        .onTapGesture(count: 2) { onDetails() }
         // After the double-click, so that one is recognised first. A click picks the card for the keyboard.
         .onTapGesture { onSelect() }
-        .help(TicketFetcher.canFetch(project: project, task: task) ? "Double-click to see ticket details" : "Double-click to edit")
+        .help(TicketFetcher.canFetch(project: project, task: task) ? "Double-click to see ticket details" : "Double-click to see the task's details")
         .draggable(task.id.uuidString)
         .contextMenu {
             let link = task.url.isEmpty ? nil : URL(string: task.url)
@@ -1760,9 +1756,7 @@ struct TaskCard: View {
                 Button("Log time to Redmine…", action: onLog)
             }
             Divider()
-            if TicketFetcher.canFetch(project: project, task: task) {
-                Button("View ticket details…", action: onDetails)
-            }
+            Button(TicketFetcher.canFetch(project: project, task: task) ? "View ticket details…" : "View details…", action: onDetails)
             if task.ref.isEmpty, let project, project.kind != .other {
                 Button("Create in \(project.kind.label)…") { creatingTicket = true }
             }

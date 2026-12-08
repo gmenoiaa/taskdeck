@@ -27,4 +27,13 @@ final class PullRequestAskTests: XCTestCase {
             XCTAssertTrue(text.contains("https://github.com/acme/shop/pull/12"))
         }
     }
+
+    /// A task with no ticket yet has only its own description to give the agent.
+    func testATaskWithNoTicketGivesItsOwnDescription() {
+        var task = TaskItem(title: "Plan downgrade fails")
+        task.draft = "PATCH answers 422."
+        XCTAssertEqual(Sessions.localTicket(task), ["Title: Plan downgrade fails", "Description:\nPATCH answers 422."])
+        task.ref = "123"
+        XCTAssertEqual(Sessions.localTicket(task), ["Ticket: #123", "Title: Plan downgrade fails"])
+    }
 }
