@@ -38,6 +38,8 @@ final class AppStore {
     }
     /// What each session was doing at the last look, to notice when it stops or its pull request closes.
     @ObservationIgnored var sessionKinds: [String: SessionStatus.Kind] = [:]
+    /// When each task's "session working, no timer" notice was last sent.
+    @ObservationIgnored var answeredRemindedAt: [UUID: Date] = [:]
     /// Tickets already seen as assigned to me; nil until the first look, which only takes note.
     @ObservationIgnored var knownAssigned: Set<String>?
     /// Waiting items the user cleared from the bell's list, by `WaitingItem.id`.
@@ -266,6 +268,10 @@ final class AppStore {
             else { return }
             Task { await Runners.reveal(session) }
         }
+        Notifier.onAsk = { [weak self] ask, pr, task in self?.ask(ask, pullRequest: pr, task: task) }
+        Notifier.onReply = { [weak self] text, session in self?.reply(text, toSession: session) }
+        Notifier.onStopTimer = { [weak self] id in self?.stopTimer(id) }
+        Notifier.onArchive = { [weak self] id in self?.archive(task: id) }
         Notifier.onReminder = { [weak self] task, id, snooze in self?.answerReminder(task: task, id: id, snooze: snooze) }
         Runners.openRemote = { [weak self] session in await self?.openRemote(session) }
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -927,6 +933,15 @@ final class AppStore {
         } else {
             begin(i)
         }
+        now = Date()
+        updateDockBadge()
+        save()
+    }
+
+    /// Stops this Mac's running timer on a task, from the "Timer still running" banner.
+    func stopTimer(_ id: UUID) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }), tasks[i].entries.contains(where: { $0.end == nil && $0.isLocal }) else { return }
+        closeEntries(at: i, localOnly: true)
         now = Date()
         updateDockBadge()
         save()

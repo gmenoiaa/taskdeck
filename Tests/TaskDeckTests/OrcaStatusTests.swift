@@ -29,6 +29,25 @@ final class OrcaStatusTests: XCTestCase {
         XCTAssertTrue(status.isBusy)
     }
 
+    /// Text typed at a permission prompt would pick one of its options.
+    func testOnlyATurnThatEndedTakesAReply() {
+        XCTAssertTrue(OrcaRunner.status(of: ["unread": true, "agents": [agent("done")]]).takesReply)
+        XCTAssertTrue(OrcaRunner.status(of: ["agents": [agent("done")]]).takesReply)
+        let blocked = OrcaRunner.status(of: ["unread": true, "agents": [agent("blocked")]])
+        XCTAssertEqual(blocked.kind, .yourTurn)
+        XCTAssertFalse(blocked.takesReply)
+        XCTAssertFalse(OrcaRunner.status(of: ["status": "working", "agents": [agent("working")]]).takesReply)
+    }
+
+    func testOnlyAStoppedSessionThatWorksAgainWasAnswered() {
+        XCTAssertTrue(AppStore.wasAnswered(from: .yourTurn, to: .working))
+        XCTAssertTrue(AppStore.wasAnswered(from: .idle, to: .working))
+        XCTAssertTrue(AppStore.wasAnswered(from: .prOpen, to: .working))
+        // The agent leaves monitoring by itself.
+        XCTAssertFalse(AppStore.wasAnswered(from: .monitoring, to: .working))
+        XCTAssertFalse(AppStore.wasAnswered(from: .working, to: .yourTurn))
+    }
+
     func testAnAgentReallyWorkingMakesTheWorktreeWorking() {
         let plain = OrcaRunner.status(of: ["status": "working", "agents": [agent("working")]])
         XCTAssertEqual(plain.kind, .working)

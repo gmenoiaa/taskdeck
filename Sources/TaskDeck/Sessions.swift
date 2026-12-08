@@ -86,6 +86,10 @@ struct SessionStatus: Hashable {
     var lastMessage: String?
     /// The question or permission the agent is stopped on, when its transcript ends on one.
     var ask: String?
+    /// The agent's turn ended, as far as the runner can tell, so text typed into its terminal is
+    /// read as the next message. False at a permission prompt or a list of choices, where the
+    /// same text would pick an option. Never set for another Mac's session.
+    var takesReply = false
     /// What the agent left running in the background, from its transcript.
     var running: [SessionTranscript.Running] = []
     var prNumber: Int?
@@ -229,6 +233,8 @@ struct RunnerCapabilities: OptionSet, Hashable, Sendable {
     static let startsAlone = RunnerCapabilities(rawValue: 1 << 4)
     /// The session takes the Claude home and the GitHub account chosen here.
     static let accounts = RunnerCapabilities(rawValue: 1 << 5)
+    /// A running session can be sent another message from here.
+    static let message = RunnerCapabilities(rawValue: 1 << 6)
 }
 
 /// Everything a session is started with.
@@ -277,6 +283,8 @@ protocol SessionRunner: Sendable {
     func screen(of tree: SessionWorktree, savedHandle: String?) async -> String?
     /// Brings the session to the front, when `reveal` is a capability.
     func reveal(_ session: AgentSession) async
+    /// Sends the agent of a session another message, as if typed there, when `message` is a capability.
+    func send(_ text: String, to session: AgentSession) async throws
     /// Deletes a worktree's checkout. Without `force` one with uncommitted changes is refused.
     func removeWorktree(id: String, force: Bool) async throws
     /// Whether this worktree is a checkout made for a ticket, which may be removed from here.
@@ -285,6 +293,10 @@ protocol SessionRunner: Sendable {
 
 extension SessionRunner {
     var promptLimit: Int? { nil }
+
+    func send(_ text: String, to session: AgentSession) async throws {
+        throw ToolFailure.failed("\(label) takes no message for a session that is already running.")
+    }
 
     /// Why `prompt` cannot be this runner's first message; nil when it can.
     func promptProblem(_ prompt: String) -> String? {

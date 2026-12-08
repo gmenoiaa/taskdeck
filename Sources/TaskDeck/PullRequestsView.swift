@@ -65,6 +65,18 @@ struct PullRequestsList: View {
                 }
             }
             Spacer(minLength: 8)
+            if let task, store.sessionToAsk(about: pr, task: task) != nil {
+                let asks = PullRequestAsk.fitting(pr)
+                if !asks.isEmpty {
+                    Menu("Ask Session") {
+                        ForEach(asks, id: \.self) { ask in
+                            Button(ask.button) { store.ask(ask, pullRequest: pr.id, task: task.id) }
+                        }
+                    }
+                    .fixedSize()
+                    .help("Sends the pull request's session a message about it, as if typed there.")
+                }
+            }
             if let page = pr.url {
                 Button("Open") { Browser.open(page, space: space) }
             }
