@@ -187,9 +187,10 @@ extension AppStore {
         var stopped = false
         for task in tasks where !task.archived {
             // Only this Mac's sessions: another Mac notifies about its own, so each stop is told once.
-            for session in sessions(of: task) where !session.isRemote {
-                guard let id = session.worktreeId, let status = status(of: session) else { continue }
+            for session_ in sessions(of: task) where !session_.isRemote {
+                guard let id = session_.worktreeId, let status = status(of: session_) else { continue }
                 seen[id] = status.kind
+                if let before = sessionKinds[id], Self.wasAnswered(from: before, to: status.kind) { noticeAnswered(task) }
                 // From monitoring too: the agent may end there without working again. Going
                 // into it is no stop, the agent carries on by itself.
                 guard let before = sessionKinds[id], before != status.kind,
@@ -205,10 +206,12 @@ extension AppStore {
                     // pull request once there is one, otherwise the session in its runner.
                     let link = status.kind == .prOpen ? status.prURL : nil
                     let session = link == nil ? id : nil
+                    let reply = canReply(to: session_, status: status) ? id : nil
                     if let summary = status.summary {
-                        Notifier.send(kind: .sessions, title: title, subtitle: label(task), body: summary, session: session, link: link)
+                        Notifier.send(kind: .sessions, title: title, subtitle: label(task), body: summary, session: session, link: link,
+                                      reply: reply)
                     } else {
-                        Notifier.send(kind: .sessions, title: title, body: label(task), session: session, link: link)
+                        Notifier.send(kind: .sessions, title: title, body: label(task), session: session, link: link, reply: reply)
                     }
                 case .working, .monitoring, .gone, .prMerged, .prClosed:
                     break
@@ -217,6 +220,53 @@ extension AppStore {
         }
         sessionKinds = seen
         if stopped { reviewAfterSessionStopped() }
+    }
+
+    /// A stopped session that works again was given a message: somebody is working on its task.
+    /// Not from monitoring, which the agent leaves by itself.
+    nonisolated static func wasAnswered(from before: SessionStatus.Kind, to now: SessionStatus.Kind) -> Bool {
+        now == .working && (before == .yourTurn || before == .idle || before == .prOpen)
+    }
+
+    /// Offers to start the task's timer when its session was just answered and no timer runs on
+    /// it. At most every half hour per task: a conversation with the agent is many answers.
+    private func noticeAnswered(_ task: TaskItem) {
+        guard notify.noTimer, !task.isRunning else { return }
+        let now = Date()
+        if let last = answeredRemindedAt[task.id], now.timeIntervalSince(last) < 1800 { return }
+        answeredRemindedAt[task.id] = now
+        Notifier.send(kind: .time, title: "No timer running", subtitle: label(task),
+                      body: "Its session is working again, and no timer is running on it.",
+                      startTask: task.id, since: now)
+    }
+
+    /// Whether a stopped session can be answered from its banner: its runner takes messages, and
+    /// it is not stopped on a question with choices or a permission, where typed text would pick one.
+    func canReply(to session: AgentSession, status: SessionStatus) -> Bool {
+        Runners.of(session)?.capabilities.contains(.message) == true && !status.isBusy && status.takesReply && status.ask == nil
+    }
+
+    /// Sends what was typed in a session's banner to that session. The session is looked at
+    /// again first: the banner may be hours old.
+    func reply(_ text: String, toSession worktree: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        guard let task = tasks.first(where: { sessions(of: $0).contains { $0.worktreeId == worktree && !$0.isRemote } }),
+              let session = sessions(of: task).first(where: { $0.worktreeId == worktree && !$0.isRemote }),
+              let runner = Runners.of(session) else { return }
+        Task {
+            await refreshSessionStatuses(force: true)
+            do {
+                guard let status = status(of: session), canReply(to: session, status: status) else {
+                    throw ToolFailure.failed("\(session.name) is no longer waiting for a message. Open it to answer there.")
+                }
+                try await runner.send(text, to: session)
+                await refreshSessionStatuses(force: true)
+            } catch {
+                Notifier.send(kind: .sessions, title: "Reply not sent", subtitle: label(task),
+                              body: error.localizedDescription, session: worktree)
+            }
+        }
     }
 
     /// Works out what is news in GitHub's answer about a pull request, marks it on `pr` as said,
@@ -230,7 +280,7 @@ extension AppStore {
         if let seen = old.feedbackSeenAt {
             let fresh = report.feedback.items.filter { $0.at > seen }
             if let newest = fresh.last {
-                if tell, let page = pr.url { announceFeedback(fresh, on: report.feedback, task: task, page: page) }
+                if tell, let page = pr.url { announceFeedback(fresh, on: report.feedback, task: task, page: page, pr: pr) }
                 pr.feedbackSeenAt = newest.at
             }
         } else {
@@ -239,8 +289,11 @@ extension AppStore {
 
         if let state = pr.state, state == "merged" || state == "closed" {
             if said.insert(state).inserted, tell, old.state == "open" {
+                // Archiving is offered once nothing else of the task is open.
+                let last = state == "merged" && !task.archived
+                    && !task.pullRequestList.contains { $0.id != pr.id && $0.isOpen && $0.hidden != true }
                 Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) \(state == "merged" ? "merged" : "closed without merging")",
-                              body: label(task), link: pr.url)
+                              body: label(task), link: pr.url, archive: last ? task.id : nil)
             }
         } else {
             // Reopened: its next end is news again.
@@ -252,19 +305,26 @@ extension AppStore {
             said = said.filter { !$0.contains(":") || $0.hasSuffix(":" + sha) }
             let first = old.checkedAt == nil
             if pr.checks == "failing", said.insert("checks:" + sha).inserted, tell, !first {
-                Notifier.send(kind: .pullRequests, title: "Checks failed on pull request #\(pr.number)", body: label(task), link: pr.url)
+                Notifier.send(kind: .pullRequests, title: "Checks failed on pull request #\(pr.number)", body: label(task), link: pr.url,
+                              ask: pullRequestAsk(.checks, pr, task))
             }
             if pr.conflict == true, said.insert("conflict:" + sha).inserted, tell, !first {
-                Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) has a merge conflict", body: label(task), link: pr.url)
+                Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) has a merge conflict", body: label(task), link: pr.url,
+                              ask: pullRequestAsk(.conflict, pr, task))
             }
         }
         pr.announced = said.isEmpty ? nil : said.sorted()
     }
 
+    /// The button a pull request's banner carries; nil when no session here could take the message.
+    private func pullRequestAsk(_ ask: PullRequestAsk, _ pr: TaskPullRequest, _ task: TaskItem) -> Notifier.Ask? {
+        sessionToAsk(about: pr, task: task) == nil ? nil : Notifier.Ask(ask: ask, task: task.id, pullRequest: pr.id)
+    }
+
     /// New reviews or comments on a session's pull request, in one banner: the weightiest first
     /// (changes asked for, then an approval, then a comment), with who wrote it and how it starts.
     func announceFeedback(_ fresh: [GitHub.PullRequestFeedback.Item], on feedback: GitHub.PullRequestFeedback,
-                          task: TaskItem, page: URL) {
+                          task: TaskItem, page: URL, pr: TaskPullRequest? = nil) {
         guard notify.pullRequests, !fresh.isEmpty else { return }
         let lead = fresh.last { $0.kind == .changesRequested } ?? fresh.last { $0.kind == .approved } ?? fresh.last!
         let title: String
@@ -280,7 +340,8 @@ extension AppStore {
             .trimmingCharacters(in: .whitespaces)
         var body = text.isEmpty ? lead.author : "\(lead.author): \(text.count > 200 ? String(text.prefix(199)) + "…" : text)"
         if fresh.count > 1 { body += " (and \(fresh.count - 1) more)" }
-        Notifier.send(kind: .pullRequests, title: title, subtitle: label(task), body: body, link: page)
+        Notifier.send(kind: .pullRequests, title: title, subtitle: label(task), body: body, link: page,
+                      ask: pr.flatMap { pullRequestAsk(.feedback, $0, task) })
     }
 
     /// The two reminders about time: stopped time not logged at the end of the day, and a timer that
@@ -316,7 +377,8 @@ extension AppStore {
                     guard times >= 1, times > (longTimerReminders[entry.id] ?? 0) else { continue }
                     longTimerReminders[entry.id] = times
                     Notifier.send(kind: .time, title: "Timer still running",
-                                  body: "\(label(task)) has been running for \(Fmt.short(entry.duration(now: now))).")
+                                  body: "\(label(task)) has been running for \(Fmt.short(entry.duration(now: now))).",
+                                  stopTimer: task.id)
                 }
             }
         }
@@ -370,6 +432,20 @@ enum Notifier {
                 }
                 Task { @MainActor in Notifier.onReminder?(task, id, snooze) }
             }
+            if let ask = PullRequestAsk.allCases.first(where: { Notifier.askPrefix + $0.rawValue == response.actionIdentifier }),
+               let task = (info["askTask"] as? String).flatMap(UUID.init(uuidString:)), let pr = info["askPullRequest"] as? String {
+                Task { @MainActor in Notifier.onAsk?(ask, pr, task) }
+            }
+            if response.actionIdentifier == Notifier.replyAction, let session = info["reply"] as? String,
+               let text = (response as? UNTextInputNotificationResponse)?.userText {
+                Task { @MainActor in Notifier.onReply?(text, session) }
+            }
+            if response.actionIdentifier == Notifier.stopAction, let id = (info["stopTimer"] as? String).flatMap(UUID.init(uuidString:)) {
+                Task { @MainActor in Notifier.onStopTimer?(id) }
+            }
+            if response.actionIdentifier == Notifier.archiveAction, let id = (info["archive"] as? String).flatMap(UUID.init(uuidString:)) {
+                Task { @MainActor in Notifier.onArchive?(id) }
+            }
             if response.actionIdentifier == Notifier.startAction,
                let id = (info["task"] as? String).flatMap(UUID.init(uuidString:)), let since = info["since"] as? Double {
                 Task { @MainActor in Notifier.onStart?(id, Date(timeIntervalSince1970: since)) }
@@ -414,6 +490,26 @@ enum Notifier {
     private static let reminderCategory = "reminder"
     /// Set by the store: a task reminder was clicked (no snooze) or put off with one of its buttons.
     @MainActor static var onReminder: ((UUID, UUID, Snooze?) -> Void)?
+    /// Each is both the action's and its category's identifier.
+    static let replyAction = "reply-session"
+    static let stopAction = "stop-timer"
+    static let archiveAction = "archive-task"
+    /// Set by the store: text typed in a session's banner, and the session's worktree id.
+    @MainActor static var onReply: ((String, String) -> Void)?
+    /// Set by the store: "Stop Timer" on the banner of a timer that has run for hours.
+    @MainActor static var onStopTimer: ((UUID) -> Void)?
+    /// Set by the store: "Archive Task" on the banner of a merged pull request.
+    @MainActor static var onArchive: ((UUID) -> Void)?
+    /// A pull request banner's button: what to ask, and of which pull request's session.
+    struct Ask {
+        var ask: PullRequestAsk
+        var task: UUID
+        var pullRequest: String
+    }
+    /// Both the action's and the category's identifier, followed by the ask's name.
+    static let askPrefix = "ask-session-"
+    /// Set by the store: the button on a pull request's banner was pressed.
+    @MainActor static var onAsk: ((PullRequestAsk, String, UUID) -> Void)?
     /// Set by the store: a click on a standup reminder opens that space's update.
     @MainActor static var onStandup: ((UUID) -> Void)?
     /// Set by the store: a click on a session's banner opens it in Orca, by its worktree id.
@@ -429,20 +525,34 @@ enum Notifier {
         let start = UNNotificationAction(identifier: startAction, title: "Start Timer", options: [])
         let hour = UNNotificationAction(identifier: snoozeHourAction, title: "Snooze 1 Hour", options: [])
         let tomorrow = UNNotificationAction(identifier: snoozeTomorrowAction, title: "Tomorrow Morning", options: [])
-        center.setNotificationCategories([
+        let asks = PullRequestAsk.allCases.map { ask in
+            UNNotificationCategory(identifier: askPrefix + ask.rawValue, actions: [
+                UNNotificationAction(identifier: askPrefix + ask.rawValue, title: ask.button, options: [])], intentIdentifiers: [])
+        }
+        let reply = UNTextInputNotificationAction(identifier: replyAction, title: "Reply…", options: [],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Message to the session")
+        let stop = UNNotificationAction(identifier: stopAction, title: "Stop Timer", options: [])
+        let archive = UNNotificationAction(identifier: archiveAction, title: "Archive Task", options: [])
+        center.setNotificationCategories(Set([
+            UNNotificationCategory(identifier: replyAction, actions: [reply], intentIdentifiers: []),
+            UNNotificationCategory(identifier: stopAction, actions: [stop], intentIdentifiers: []),
+            UNNotificationCategory(identifier: archiveAction, actions: [archive], intentIdentifiers: []),
             UNNotificationCategory(identifier: startCategory, actions: [start], intentIdentifiers: []),
-            UNNotificationCategory(identifier: reminderCategory, actions: [hour, tomorrow], intentIdentifiers: [])])
+            UNNotificationCategory(identifier: reminderCategory, actions: [hour, tomorrow], intentIdentifiers: [])] + asks))
     }
 
     /// Shows a banner on this Mac and hands the same text to every channel that is on and takes
     /// `kind`. Whether `kind` is wanted at all is decided by the caller, from `NotificationSettings`.
     /// With `reminder`, it carries the snooze buttons and a click opens that task.
     /// With `startTask`, the notification carries a "Start Timer" button for that task, counting
-    /// from `since`. A click opens the standup, else the agent session (a worktree id) in Orca,
+    /// from `since`. With `ask`, it carries the button that sends that ask to the pull request's
+    /// session; with `reply` (a worktree id), a text field whose text goes to that session; with
+    /// `stopTimer` or `archive`, the button that does that to the task. A click opens the standup, else the agent session (a worktree id) in Orca,
     /// else the link; with none of them it only brings the app forward.
     static func send(kind: Notice.Kind, title: String, subtitle: String? = nil, body: String, startTask: UUID? = nil,
                      since: Date? = nil, standup: UUID? = nil, session: String? = nil, link: URL? = nil,
-                     reminder: (task: UUID, id: UUID)? = nil) {
+                     reminder: (task: UUID, id: UUID)? = nil, ask: Ask? = nil, reply: String? = nil,
+                     stopTimer: UUID? = nil, archive: UUID? = nil) {
         forward(Notice(kind: kind, title: title, subtitle: subtitle, body: body, link: link))
         guard available else { return }
         let content = UNMutableNotificationContent()
@@ -465,6 +575,23 @@ enum Notifier {
             content.categoryIdentifier = reminderCategory
             info["reminderTask"] = reminder.task.uuidString
             info["reminder"] = reminder.id.uuidString
+        }
+        if let ask {
+            content.categoryIdentifier = askPrefix + ask.ask.rawValue
+            info["askTask"] = ask.task.uuidString
+            info["askPullRequest"] = ask.pullRequest
+        }
+        if let reply {
+            content.categoryIdentifier = replyAction
+            info["reply"] = reply
+        }
+        if let stopTimer {
+            content.categoryIdentifier = stopAction
+            info["stopTimer"] = stopTimer.uuidString
+        }
+        if let archive {
+            content.categoryIdentifier = archiveAction
+            info["archive"] = archive.uuidString
         }
         content.userInfo = info
         record(title: title, body: body, problem: nil)

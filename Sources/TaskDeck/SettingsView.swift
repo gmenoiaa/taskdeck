@@ -139,7 +139,7 @@ private struct GeneralSettings: View {
                     }
                     Toggle("Also at weekends", isOn: $store.notify.noTimerWeekends)
                 }
-                Text("A notification, and a marked clock in the menu bar, when you have been using the Mac that long with nothing tracked. Five minutes without touching it, a locked screen or sleep count as being away.")
+                Text("A notification, and a marked clock in the menu bar, when you have been using the Mac that long with nothing tracked. Five minutes without touching it, a locked screen or sleep count as being away. Also when you answer a session and its task has no timer running, at most every half hour for a task.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Data") {

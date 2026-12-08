@@ -125,6 +125,20 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `working` (Orca's `workingMode`; `SessionStatus.isBusy` is either). Like a working one it holds
   its queue slot, cannot be removed and tells nothing when it gets there; like a stopped one its
   transcript, last answer and pull request are read. Only Orca reports it so far.
+- A pull request's banner (conflict, failed checks, a review or comment) carries a button that
+  sends its session a message (`PullRequestAsk.swift`, `SessionRunner.send`, capability
+  `message`); the task's pull request list offers the same. Only Orca takes messages so far, and
+  only into a terminal it says an agent runs in: the same text in a plain shell would be run as a
+  command. The message is fixed text with the pull request's address, never GitHub's words. A
+  session on another Mac gets no button.
+- A stopped session's banner has a Reply field that goes the same way (`AppStore.reply`), only
+  while `SessionStatus.takesReply` and no `ask`: at a permission prompt or a list of choices typed
+  text would pick an option. The session is read again before sending, since a banner can be hours
+  old. "Timer still running" has Stop Timer (this Mac's entries only) and a merged pull request
+  has Archive Task, when no other pull request of the task is open.
+- A stopped session of this Mac that works again was answered (`AppStore.wasAnswered`); if its
+  task has no timer running, a banner offers Start Timer, at most every half hour per task. It
+  follows the "Remind me when I work with no timer" setting.
 - `ClaudeCodeRunner` runs `claude --bg --worktree <name>` in the repository and reads
   `claude agents --json --all` (per Claude home) for status; never parse `~/.claude/jobs` or the
   daemon's files, which Claude Code calls internal. Its worktree ids are `claude-code:<short id>`

@@ -6,7 +6,7 @@ struct OrcaRunner: SessionRunner {
     static let id = "orca"
     var id: String { Self.id }
     let label = "Orca"
-    let capabilities: RunnerCapabilities = [.screen, .reveal, .removeWorktree, .addRepository, .startsAlone, .accounts]
+    let capabilities: RunnerCapabilities = [.screen, .reveal, .removeWorktree, .addRepository, .startsAlone, .accounts, .message]
     /// Orca knows more ids; these are the two it manages accounts for.
     let agents: [AgentKind] = [.claude, .codex]
     let unavailableHint = "The orca command was not found. Install it from Orca's settings (it goes in /usr/local/bin)."
@@ -132,6 +132,23 @@ struct OrcaRunner: SessionRunner {
         }
     }
 
+    /// Types `text` into the session's agent terminal and presses Enter. Only into a terminal Orca
+    /// says an agent runs in: in a plain shell the same text would be run as a command.
+    func send(_ text: String, to session: AgentSession) async throws {
+        guard let selector = session.worktreeId.map({ "id:\($0)" }) ?? session.path.map({ "path:\($0)" }) else {
+            throw ToolFailure.failed("The session has no worktree in Orca.")
+        }
+        let live = Self.terminals(in: try await Self.run(["terminal", "list", "--worktree", selector]))
+        let agents = live.filter { $0["agentIdentity"] is String && $0["writable"] as? Bool != false }
+        guard let handle = (agents.first { $0["handle"] as? String == session.terminalHandle }
+            ?? agents.max { ($0["lastOutputAt"] as? Double ?? 0) < ($1["lastOutputAt"] as? Double ?? 0) })?["handle"] as? String else {
+            throw ToolFailure.failed("No agent is running in a terminal of \(session.name). Open it in Orca and start the agent again.")
+        }
+        // One line: a line break inside the text would send what is before it on its own.
+        let line = text.replacingOccurrences(of: "\\s*\\n\\s*", with: " ", options: .regularExpression)
+        _ = try await Self.run(["terminal", "send", "--terminal", handle, "--text", line, "--enter"])
+    }
+
     // MARK: Status
 
     func worktrees() async throws -> [SessionWorktree] {
@@ -222,7 +239,7 @@ struct OrcaRunner: SessionRunner {
         let stoppedUnseen = row["unread"] as? Bool == true
         let needsUser = latest.map { ($0["state"] as? String ?? "done") != "done" } ?? false
         if stoppedUnseen || needsUser {
-            return SessionStatus(kind: .yourTurn, lastMessage: message, prNumber: prNumber)
+            return SessionStatus(kind: .yourTurn, lastMessage: message, takesReply: !needsUser, prNumber: prNumber)
         }
         let kind: SessionStatus.Kind
         switch pr?["state"] as? String {
@@ -231,7 +248,7 @@ struct OrcaRunner: SessionRunner {
         case "closed": kind = .prClosed
         default: kind = .idle
         }
-        return SessionStatus(kind: kind, lastMessage: message, prNumber: prNumber, prDraft: draft)
+        return SessionStatus(kind: kind, lastMessage: message, takesReply: true, prNumber: prNumber, prDraft: draft)
     }
 
     // MARK: Running the command
