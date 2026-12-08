@@ -372,6 +372,15 @@ enum GitHub {
 
 /// The git worktrees this app makes itself, for a runner that has no command for it.
 extension GitHub {
+    /// The remote's default branch as the checkout already knows it ("origin/main"), read without
+    /// asking the remote. Nil when the checkout has no `origin/HEAD`.
+    static func defaultBase(of repo: String) async -> String? {
+        let reply = try? await Shell.run("/usr/bin/git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], timeout: 10)
+        guard let reply, reply.status == 0 else { return nil }
+        let name = (String(data: reply.out, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
     /// A new worktree at `path` on a new branch. Without `base` it starts from the remote's default
     /// branch, fetched first when the remote answers, and from the repository's own HEAD when
     /// there is no remote.

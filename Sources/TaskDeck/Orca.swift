@@ -65,7 +65,17 @@ struct OrcaRunner: SessionRunner {
         if !customLaunch { args += ["--agent", agent.id, "--prompt", launch.prompt] }
         if !launch.comment.isEmpty { args += ["--comment", launch.comment] }
         if let baseBranch = launch.baseBranch { args += ["--base-branch", baseBranch] }
-        let result = try await Self.run(args)
+        let result: [String: Any]
+        do {
+            result = try await Self.run(args)
+        } catch {
+            // Orca gives its own look-up of the default branch little time, and on a busy Mac or
+            // a large repository it gives up. The checkout already knows the answer, so it is
+            // read here and the worktree asked for once more with the branch named.
+            guard launch.baseBranch == nil, error.localizedDescription.contains("default base branch"),
+                  let base = await GitHub.defaultBase(of: launch.repo.path) else { throw error }
+            result = try await Self.run(args + ["--base-branch", base])
+        }
         // The shape of this result differs between Orca versions, so each value is looked up by key
         // wherever it sits rather than at a fixed path.
         let worktree = (result["worktree"] as? [String: Any]) ?? result

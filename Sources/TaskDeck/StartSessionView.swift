@@ -154,14 +154,27 @@ struct StartSessionView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     if !isRemote { RunnerNotes.Send(runner: runner) }
                 }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red).textSelection(.enabled)
-                }
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
             .safeAreaInset(edge: .bottom, spacing: 0) {
+              VStack(alignment: .leading, spacing: 0) {
+                // Above the buttons, not in the form: at the form's end it sat below the first
+                // message, out of sight, and a failed start looked like nothing had happened.
+                if let error {
+                    HStack(alignment: .firstTextBaseline) {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red).textSelection(.enabled)
+                            .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        if repos.isEmpty && !isRemote && !loading {
+                            Button("Try Again") { Task { await loadRepos() } }.tint(nil)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.bar)
+                }
                 HStack {
                     if starting {
                         ProgressView().controlSize(.small)
@@ -175,6 +188,7 @@ struct StartSessionView: View {
                         .disabled(!canStart)
                 }
                 .actionBar()
+              }
             }
         }
         .frame(width: 600, height: 640)
@@ -372,6 +386,7 @@ struct StartSessionView: View {
 
     private func loadRepos() async {
         loading = true
+        error = nil
         defer { loading = false }
         let runner = runner
         do {

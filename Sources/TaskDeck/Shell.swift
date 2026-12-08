@@ -30,12 +30,35 @@ enum Shell {
         var timedOut = false
     }
 
-    /// What a finished command left behind, filled in from several queues at once.
+    /// What a command has written so far, filled in from several queues at once.
     private final class Collected: @unchecked Sendable {
-        var out = Data()
-        var err = Data()
-        var timedOut = false
+        private let lock = NSLock()
+        private var out = Data()
+        private var err = Data()
+        private var timedOut = false
+        private var answered = false
+
+        func append(_ data: Data, error: Bool) {
+            lock.lock(); defer { lock.unlock() }
+            if error { err.append(data) } else { out.append(data) }
+        }
+
+        func markTimedOut() {
+            lock.lock(); defer { lock.unlock() }
+            timedOut = true
+        }
+
+        /// The result, the first time it is asked for; nil after that, so a command is answered once.
+        func result(status: Int32) -> Result? {
+            lock.lock(); defer { lock.unlock() }
+            if answered { return nil }
+            answered = true
+            return Result(status: status, out: out, err: err, timedOut: timedOut)
+        }
     }
+
+    /// How long a command's output is still read after it exited.
+    private static let outputGrace: TimeInterval = 2
 
     /// The first of the usual install places that holds `name`. An app started from the Dock has a
     /// short PATH, so the places are checked directly.
@@ -68,27 +91,44 @@ enum Shell {
             process.standardInput = inPipe ?? FileHandle.nullDevice
 
             let collected = Collected()
+            let queue = DispatchQueue.global(qos: .userInitiated)
+            let outHandle = outPipe.fileHandleForReading, errHandle = errPipe.fileHandleForReading
+            let finish: @Sendable () -> Void = {
+                guard let result = collected.result(status: process.terminationStatus) else { return }
+                outHandle.readabilityHandler = nil
+                errHandle.readabilityHandler = nil
+                continuation.resume(returning: result)
+            }
             let finished = DispatchGroup()
+            // Both pipes are drained while the command runs; a full pipe would block it forever.
+            for (handle, isError) in [(outHandle, false), (errHandle, true)] {
+                finished.enter()
+                handle.readabilityHandler = { handle in
+                    let data = handle.availableData
+                    if data.isEmpty {
+                        handle.readabilityHandler = nil
+                        finished.leave()
+                    } else {
+                        collected.append(data, error: isError)
+                    }
+                }
+            }
             finished.enter()
-            process.terminationHandler = { _ in finished.leave() }
+            process.terminationHandler = { _ in
+                finished.leave()
+                // A pipe only ends when every process holding it has let go, and a command can
+                // leave one behind (orca opening its app, a daemon). Waiting for that end kept the
+                // caller waiting for as long as the other process lived, with nothing on screen.
+                queue.asyncAfter(deadline: .now() + outputGrace, execute: finish)
+            }
             do {
                 try process.run()
             } catch {
                 process.terminationHandler = nil
+                outHandle.readabilityHandler = nil
+                errHandle.readabilityHandler = nil
                 continuation.resume(throwing: error)
                 return
-            }
-            // Both pipes are drained while the command runs; a full pipe would block it forever.
-            let queue = DispatchQueue.global(qos: .userInitiated)
-            finished.enter()
-            queue.async {
-                collected.out = outPipe.fileHandleForReading.readDataToEndOfFile()
-                finished.leave()
-            }
-            finished.enter()
-            queue.async {
-                collected.err = errPipe.fileHandleForReading.readDataToEndOfFile()
-                finished.leave()
             }
             if let input, let inPipe {
                 // On its own queue: a long input fills the pipe and waits for the command to read it.
@@ -100,14 +140,11 @@ enum Shell {
             // A command that hangs must not hold up everything after it.
             queue.asyncAfter(deadline: .now() + timeout) {
                 if process.isRunning {
-                    collected.timedOut = true
+                    collected.markTimedOut()
                     process.terminate()
                 }
             }
-            finished.notify(queue: queue) {
-                continuation.resume(returning: Result(status: process.terminationStatus, out: collected.out,
-                                                      err: collected.err, timedOut: collected.timedOut))
-            }
+            finished.notify(queue: queue, execute: finish)
         }
     }
 }
