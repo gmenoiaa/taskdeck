@@ -859,6 +859,11 @@ struct SessionsList: View {
     var body: some View {
         let sessions = (store.task(taskId).map(store.sessions(of:)) ?? []).reversed()
         VStack(spacing: 6) {
+            if sessions.isEmpty {
+                Text("No session yet. One started on this task with Start session is listed here.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ForEach(Array(sessions)) { session in
                 let status = store.status(of: session)
                 let runner = Runners.label(of: session)

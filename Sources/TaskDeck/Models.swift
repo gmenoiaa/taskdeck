@@ -266,6 +266,38 @@ struct TimeEntry: Identifiable, Codable, Hashable {
     func duration(now: Date) -> TimeInterval {
         max(0, (end ?? now).timeIntervalSince(start))
     }
+
+    /// A length of time as typed: hours ("1.5", "1,5", "2h"), hours and minutes ("1:30",
+    /// "1h 30m") or minutes ("45m"). Nil for anything else, and for nothing or less.
+    static func typedDuration(_ text: String) -> TimeInterval? {
+        let s = text.lowercased().replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: " ", with: "")
+        guard !s.isEmpty else { return nil }
+        var seconds: Double?
+        if let colon = s.firstIndex(of: ":") {
+            if let h = Int(s[..<colon]), let m = Int(s[s.index(after: colon)...]), h >= 0, (0..<60).contains(m) {
+                seconds = Double(h * 3600 + m * 60)
+            }
+        } else if s.hasSuffix("m") {
+            let parts = s.dropLast().split(separator: "h", omittingEmptySubsequences: false)
+            if parts.count == 1, let m = Double(parts[0]) {
+                seconds = m * 60
+            } else if parts.count == 2, let h = Double(parts[0]), let m = Double(parts[1]) {
+                seconds = h * 3600 + m * 60
+            }
+        } else if let h = Double(s.hasSuffix("h") ? String(s.dropLast()) : s) {
+            seconds = h * 3600
+        }
+        guard let seconds, seconds.isFinite, seconds >= 60 else { return nil }
+        return seconds.rounded()
+    }
+
+    /// A finished entry typed in by hand, the same kind a stop of the timer makes. Nil when it
+    /// would end after `now`: time not worked yet cannot be tracked.
+    static func typed(start: Date, duration: TimeInterval, now: Date) -> TimeEntry? {
+        let end = start.addingTimeInterval(duration)
+        guard duration > 0, end <= now else { return nil }
+        return TimeEntry(start: start, end: end)
+    }
 }
 
 /// Something the user wrote down about a task. Kept on this Mac and never posted to the tracker;

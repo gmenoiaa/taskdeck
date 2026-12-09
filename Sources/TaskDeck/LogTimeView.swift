@@ -29,6 +29,7 @@ struct LogTimeView: View {
     @State private var suggestError: String?
     @State private var message: String?
     @State private var failed = false
+    @State private var creatingTicket = false
 
     private var task: TaskItem? { store.task(taskId) }
     private var project: Project? { store.project(task?.projectId) }
@@ -56,7 +57,16 @@ struct LogTimeView: View {
             Divider()
 
             Form {
-                if let task, Int(task.ref) == nil {
+                if let task, task.ref.isEmpty {
+                    // Redmine keeps hours on an issue, so a task with none has nowhere to send them yet.
+                    HStack {
+                        Text("This task has no Redmine ticket yet. Create it to log this time on it.")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Create in Redmine…") { creatingTicket = true }
+                            .disabled(task.title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                } else if let task, Int(task.ref) == nil {
                     Text("Ticket “\(task.ref)” is not a Redmine issue number.")
                         .foregroundStyle(.red)
                 }
@@ -162,6 +172,9 @@ struct LogTimeView: View {
         }
         .frame(width: 500)
         .frame(minHeight: 420)
+        .sheet(isPresented: $creatingTicket) {
+            CreateTicketView(taskId: taskId).environment(store)
+        }
         .task {
             await prepare()
             if store.autoLogComment { await suggest(auto: true) }
