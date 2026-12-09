@@ -219,6 +219,53 @@ enum GitHub {
         }
     }
 
+    /// An open pull request the developer wrote, as the search across an account lists it.
+    struct OpenPullRequest: Hashable {
+        /// "owner/name" on github.com.
+        let slug: String
+        let number: Int
+        let title: String
+        let body: String
+        /// The branch it would merge from.
+        let branch: String
+        let draft: Bool
+        let createdAt: Date?
+
+        var id: String { "\(slug.lowercased())#\(number)" }
+    }
+
+    private static let openQuery = """
+    query { viewer { pullRequests(first: 100, states: OPEN, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {
+      number title body headRefName isDraft createdAt repository { nameWithOwner }
+    } } } }
+    """
+
+    /// The open pull requests the account wrote, in any repository, newest first and a hundred
+    /// at most. Nil when gh is missing or GitHub did not answer; empty when it has none.
+    static func openPullRequests(account: String?) async -> [OpenPullRequest]? {
+        guard let gh = executable,
+              let reply = await run(gh, ["api", "graphql", "-f", "query=\(openQuery)"], account: account, timeout: 60),
+              reply.status == 0 else { return nil }
+        return openPullRequests(from: reply.out)
+    }
+
+    /// Reads the answer to `openQuery`. Nil when it is not one.
+    static func openPullRequests(from data: Data) -> [OpenPullRequest]? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let viewer = (root["data"] as? [String: Any])?["viewer"] as? [String: Any],
+              let nodes = (viewer["pullRequests"] as? [String: Any])?["nodes"] as? [Any] else { return nil }
+        let iso = ISO8601DateFormatter()
+        // A pull request in a repository the token may no longer read comes back as null.
+        return nodes.compactMap { $0 as? [String: Any] }.compactMap { row in
+            guard let number = row["number"] as? Int,
+                  let slug = (row["repository"] as? [String: Any])?["nameWithOwner"] as? String else { return nil }
+            return OpenPullRequest(slug: slug, number: number, title: row["title"] as? String ?? "",
+                                   body: row["body"] as? String ?? "", branch: row["headRefName"] as? String ?? "",
+                                   draft: row["isDraft"] as? Bool ?? false,
+                                   createdAt: (row["createdAt"] as? String).flatMap(iso.date))
+        }
+    }
+
     /// The one a session's badge is about: the one still open, else a merged one.
     static func current(_ found: [PullRequest]) -> PullRequest? {
         found.first { $0.state == "open" } ?? found.first { $0.state == "merged" } ?? found.first
