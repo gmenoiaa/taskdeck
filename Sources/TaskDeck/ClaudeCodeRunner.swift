@@ -289,6 +289,9 @@ struct ClaudeCodeRunner: SessionRunner {
         if state == "blocked" || status == "waiting" {
             return SessionStatus(kind: .yourTurn, ask: row["waitingFor"] as? String)
         }
+        // A turn that ended with a shell or a monitor still running: the turn's `state` is over
+        // (seen as "done") while the process stays busy. The list does not say what it runs.
+        if let state, state != "working", status == "busy" { return SessionStatus(kind: .monitoring) }
         if state == "working" || status == "busy" { return SessionStatus(kind: .working) }
         return SessionStatus(kind: .idle)
     }
