@@ -461,8 +461,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         }
     }
 
-    /// What is worth a glance but not a place in the toolbar: today's time, the time to push and a
-    /// sync that stopped. The running timer stays in the toolbar, where it is hard to miss.
+    /// What is worth a glance but not a place in the toolbar: today's time, the time to push, a
+    /// sync that stopped and the other Macs this one is syncing with. The running timer stays in the toolbar, where it is hard to miss.
     private var statusBar: some View {
         HStack(spacing: 14) {
             // With "All spaces", a click shows today's time per space.
@@ -494,6 +494,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             }
             Spacer()
             SyncWarningView(compact: true)
+            ConnectedMacsView()
         }
         .font(.callout)
         .padding(.horizontal, 14)

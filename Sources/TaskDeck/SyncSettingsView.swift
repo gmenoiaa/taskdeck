@@ -81,6 +81,86 @@ struct SyncWarningView: View {
     }
 }
 
+/// The other Macs heard from recently, as the status bar words them.
+enum ConnectedMacs {
+    static func title(_ names: [String]) -> String? {
+        switch names.count {
+        case 0: nil
+        case 1: "Connected to \(names[0])"
+        default: "Connected to \(names.count) Macs"
+        }
+    }
+}
+
+/// Sync is going through: which other Macs this one heard from lately, at the right end of the
+/// board's status bar. It counts a sync in either direction, so a Mac that is only ever reached by
+/// the others shows them too.
+struct ConnectedMacsView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    @State private var showDetails = false
+
+    private struct Mac: Identifiable {
+        var id: String
+        var name: String
+        var seen: Date?
+    }
+
+    var body: some View {
+        // `hostSeen` is not observed; reading the clock redraws this as Macs come and go.
+        let _ = store.now
+        let macs = store.syncEnabled ? store.liveHosts
+            .map { Mac(id: $0.key, name: AppStore.shortHostName($0.value.name), seen: store.hostSeen[$0.key]) }
+            .sorted { ($0.name, $0.id) < ($1.name, $1.id) } : []
+        if let title = ConnectedMacs.title(macs.map(\.name)) {
+            Button { showDetails.toggle() } label: {
+                Label(title, systemImage: "arrow.triangle.2.circlepath")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Syncing with \(macs.map(\.name).formatted(.list(type: .and)))")
+            .accessibilityLabel(title)
+            .popover(isPresented: $showDetails, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(title, systemImage: "arrow.triangle.2.circlepath").font(.headline)
+                    ForEach(macs) { mac in
+                        HStack {
+                            Text(mac.name).font(.callout.weight(.medium))
+                            Spacer()
+                            if let seen = mac.seen {
+                                Text("synced \(seen.formatted(date: .omitted, time: .shortened))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    let syncing = store.peerStatus.values.contains { $0.syncing }
+                    HStack {
+                        if syncing { ProgressView().controlSize(.small) }
+                        Spacer()
+                        Button("Sync Settings…") {
+                            showDetails = false
+                            UserDefaults.standard.set("sync", forKey: "settingsTab")
+                            NSApp.activate(ignoringOtherApps: true)
+                            openSettings()
+                        }
+                        // A Mac that lists no other can only wait to be synced by them.
+                        Button("Sync Now") { Task { await store.syncNow() } }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(syncing || store.syncPeers.isEmpty)
+                            .help(store.syncPeers.isEmpty
+                                ? "This Mac lists no other Mac, so it syncs when one of them does."
+                                : "Sync with the other Macs now")
+                    }
+                }
+                .padding(14)
+                .frame(width: 280)
+            }
+        }
+    }
+}
+
 /// Syncing with the user's other Macs over Tailscale: on or off, the pairing secret, the other Macs.
 struct SyncSettings: View {
     @Environment(AppStore.self) private var store
