@@ -462,7 +462,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     }
 
     /// What is worth a glance but not a place in the toolbar: today's time, the time to push, a
-    /// sync that stopped and the other Macs this one is syncing with. The running timer stays in the toolbar, where it is hard to miss.
+    /// sync that stopped, whether this Mac is kept awake and the other Macs this one is syncing with. The running timer stays in the toolbar, where it is hard to miss.
     private var statusBar: some View {
         HStack(spacing: 14) {
             // With "All spaces", a click shows today's time per space.
@@ -494,6 +494,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             }
             Spacer()
             SyncWarningView(compact: true)
+            KeepAwakeStatusView()
             ConnectedMacsView()
         }
         .font(.callout)
@@ -755,6 +756,24 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     }
 }
 
+/// The Mac a session runs on, when it is not this one. Grey whatever the session's status: it
+/// says where, not how it stands. Without a name (no room, or too long) the icon alone.
+struct HostBadge: View {
+    let name: String?
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "desktopcomputer").font(.system(size: 9, weight: .bold))
+            if let name { Text(name).font(.caption.weight(.medium)) }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 7).padding(.vertical, 2)
+        .foregroundStyle(.secondary)
+        .background(Color.secondary.opacity(0.15), in: Capsule())
+    }
+}
+
 /// A session's badges: its pull request, when it has one, and the session itself. Two badges so
 /// both stay one click away: the pull request opens on GitHub, the session in its runner.
 struct SessionBadges: View {
@@ -800,37 +819,17 @@ struct SessionBadges: View {
                 "Click to see why it cannot be opened from here."
             }
             let help = "Agent session “\(session.name)” in \(session.repoName) runs on \(mac). \(status?.isAboutPullRequest == true ? "" : status?.detail ?? "") \(opens)"
-            if wraps {
-                // Apart from the status, so the flow can put the Mac on a line of its own on a narrow card.
-                Button { Task { await Runners.reveal(session) } } label: {
-                    SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil,
-                                 host: store.badgeName(session.host) == nil ? "" : nil)
-                        .fixedSize()
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help(help)
-                if let name = store.badgeName(session.host) {
-                    Label(name, systemImage: "desktopcomputer")
-                        .labelStyle(.titleAndIcon)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .foregroundStyle(.secondary)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
-                        .help(help)
-                }
-            } else {
-                Button { Task { await Runners.reveal(session) } } label: {
-                    SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil,
-                                 host: store.badgeName(session.host) ?? "")
-                        .fixedSize()
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help(help)
+            Button { Task { await Runners.reveal(session) } } label: {
+                SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil)
+                    .fixedSize()
+                    .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .help(help)
+            // A badge of its own: where the session runs is not part of how it stands, and in a
+            // flow it can go on a line of its own on a narrow card.
+            HostBadge(name: compact ? nil : store.badgeName(session.host))
+                .help(help)
         } else {
             Button { Task { await Runners.reveal(session) } } label: {
                 SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil)
@@ -1570,9 +1569,6 @@ struct TaskCard: View {
                         // The clock sits in the button that stops it. It counts this sitting only; the
                         // task's whole time is in the top row.
                         HStack(spacing: 4) {
-                            if store.timerHost(of: task) != nil {
-                                Image(systemName: "desktopcomputer").font(.system(size: 9, weight: .bold))
-                            }
                             Text(Fmt.clock(task.currentStretch(now: store.now)))
                                 .font(.caption.weight(.semibold)).monospacedDigit()
                             Image(systemName: "pause.fill").font(.system(size: 9, weight: .bold))

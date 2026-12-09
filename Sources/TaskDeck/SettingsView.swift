@@ -149,6 +149,7 @@ private struct GeneralSettings: View {
                     }
                 }
             }
+            KeepAwakeSection()
             UpdateSection()
         }
         .formStyle(.grouped)
@@ -512,6 +513,57 @@ private struct AISettings: View {
         .onChange(of: store.claudeModel) { store.save() }
         .onChange(of: store.aiInstructions) { store.save() }
         .onChange(of: store.autoLogComment) { store.save() }
+    }
+}
+
+/// Whether and when TaskDeck stops this Mac from sleeping by itself: this Mac's own choices.
+private struct KeepAwakeSection: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage(KeepAwake.Key.enabled) private var on = false
+    @AppStorage(KeepAwake.Key.mode) private var mode = KeepAwake.Mode.always
+    @AppStorage(KeepAwake.Key.sessions) private var sessions = true
+    @AppStorage(KeepAwake.Key.queue) private var queue = true
+
+    var body: some View {
+        Section("Sleep") {
+            Toggle("Keep this Mac awake", isOn: $on)
+            if on {
+                Picker("When", selection: $mode) {
+                    Text("Whenever TaskDeck is open").tag(KeepAwake.Mode.always)
+                    Text("Only while…").tag(KeepAwake.Mode.rules)
+                }
+                if mode == .rules {
+                    Toggle("A session on this Mac is working or monitoring", isOn: $sessions)
+                    Toggle("A task waits in \(queueName) to start on this Mac", isOn: $queue)
+                }
+                now
+            }
+            Text("The Mac does not go to sleep by itself, so sessions, sync and notifications carry on while you are away. The screen can still turn off, and closing the lid or choosing Sleep still puts it to sleep. These settings are for this Mac only.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onChange(of: [on, sessions, queue]) { store.applyKeepAwake() }
+        .onChange(of: mode) { store.applyKeepAwake() }
+    }
+
+    private var queueName: String {
+        store.queueColumn.map { "“\($0.displayName)”" } ?? "the agents' column"
+    }
+
+    @ViewBuilder
+    private var now: some View {
+        switch store.keepAwake {
+        case .awake(let reason):
+            Label("Keeping this Mac awake now: \(reason).", systemImage: "cup.and.saucer.fill")
+                .font(.caption).foregroundStyle(.secondary)
+        case .refused:
+            Label("macOS refused, so this Mac may still go to sleep.", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption).foregroundStyle(.red)
+        case .idle:
+            Label(mode == .rules && !sessions && !queue
+                  ? "No rule is ticked, so this Mac is never kept awake."
+                  : "Not keeping this Mac awake now.", systemImage: "moon.zzz")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

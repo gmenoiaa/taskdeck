@@ -749,8 +749,6 @@ struct SessionBadge: View {
     var compact = false
     /// Beside a `PullRequestBadge`: about the agent only, since the pull request has its own badge.
     var agentOnly = false
-    /// For a session on another Mac: that Mac's name for the badge, or "" for the icon alone.
-    var host: String?
 
     private var color: Color {
         if agentOnly, status?.isAboutPullRequest == true { return .secondary }
@@ -779,11 +777,6 @@ struct SessionBadge: View {
                 Text(status.label).font(.caption.weight(.medium))
             } else if count > 1 {
                 Text("\(count)").font(.caption.weight(.medium)).monospacedDigit()
-            }
-            if let host {
-                Image(systemName: "desktopcomputer").font(.system(size: 9, weight: .bold))
-                    .padding(.leading, 2)
-                if !host.isEmpty, !compact { Text(host).font(.caption.weight(.medium)) }
             }
         }
         .lineLimit(1)
