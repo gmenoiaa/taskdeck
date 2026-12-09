@@ -35,6 +35,8 @@ struct OverviewView: View {
 
     /// While true the widgets show their handles and can be dragged, hidden and shown.
     @State private var customising = false
+    /// The space whose standup update was just copied, for the button's tick.
+    @State private var copiedStandup: UUID?
     /// The widget a dragged one is over.
     @State private var dropTarget: OverviewWidget?
 
@@ -297,13 +299,14 @@ struct OverviewView: View {
         if !spaces.isEmpty {
             section(.standup) {
                 ForEach(spaces) { space in
-                    standupRow(space, now: now, preview: spaceId != nil)
+                    // Several updates share the widget, so each shows less of its text.
+                    standupRow(space, now: now, lines: spaces.count > 1 ? 4 : 8)
                 }
             }
         }
     }
 
-    private func standupRow(_ space: Project, now: Date, preview: Bool) -> some View {
+    private func standupRow(_ space: Project, now: Date, lines: Int) -> some View {
         let note = store.currentStandup(space, now: now)
         let meeting = space.standup?.meetingFor(now)
         return VStack(alignment: .leading, spacing: 8) {
@@ -320,16 +323,36 @@ struct OverviewView: View {
                         .help("An update for this meeting is saved. Open it to copy or write it again.")
                 }
                 Spacer(minLength: 12)
+                if let note {
+                    Button { copyStandup(note, of: space) } label: {
+                        Label(copiedStandup == space.id ? "Copied" : "Copy",
+                              systemImage: copiedStandup == space.id ? "checkmark" : "doc.on.doc")
+                    }
+                    .controlSize(.small)
+                    .help("Copy the update to paste in the team's chat")
+                }
                 Button(note == nil ? "Write update" : "Open update") { store.openStandup = space.id }
                     .controlSize(.small)
             }
-            if preview, let note {
-                Text(note.text).font(.callout).foregroundStyle(.secondary).lineLimit(6)
+            if let note {
+                // Without the blank lines between its parts, more of the update fits.
+                Text(note.text.split(whereSeparator: \.isNewline).joined(separator: "\n"))
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(lines)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func copyStandup(_ note: StandupNote, of space: Project) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(note.text, forType: .string)
+        copiedStandup = space.id
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if copiedStandup == space.id { copiedStandup = nil }
+        }
     }
 
     // MARK: Time
