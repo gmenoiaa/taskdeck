@@ -145,6 +145,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   to the task it names (`PullRequestLinks.swift`): the ticket's address, or the ticket reference in
   the branch, title or description. One that names no task, or several alike, is left alone, and
   one a task already lists (archived, or taken off by hand) is never linked again.
+- A card moved to another column by hand (`AppStore.move`) asks at the bottom of the board whether
+  its ticket's status should change too (`StatusOnMove.swift`); nothing is sent until the user
+  answers. The status offered is the one last picked for that column in that space
+  (`Project.columnStatuses`), else a guess from the column's name and role (`StatusSuggestion`).
+  No question when the ticket already has that status, and none for moves the app makes itself
+  (the agent queue, a merge), which set the column without `move`.
+  A space with `askAssigneeOnMove` gets an assignee menu in the same question, offering who was
+  picked last for that column (`Project.columnAssignees`); on GitHub the person is added to the
+  ticket's assignees, never replacing them.
 - Agent sessions run through a `SessionRunner` (`Sessions.swift`); Orca is `OrcaRunner` (`Orca.swift`).
   Views and the store go through the runner or `Runners`, never a runner type directly, and hide what
   a runner's `capabilities` lack. The runner and the agent resolve session, then space

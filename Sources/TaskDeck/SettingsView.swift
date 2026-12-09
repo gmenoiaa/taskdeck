@@ -144,6 +144,11 @@ private struct TimerSettings: View {
                 Text("Not when the card comes from the agents' column: that was the agent's work, not yours starting.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Tickets") {
+                Toggle("Ask to change the ticket's status when a card moves to another column", isOn: $store.notify.askStatusOnMove)
+                Text("The question shows at the bottom of the board with the status that fits the column best, and changes nothing until you answer. The status you pick is offered the next time a card of that space goes to that column.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Forgotten timer") {
                 Toggle("Remind me when I work with no timer", isOn: $store.notify.noTimer)
                 if store.notify.noTimer {

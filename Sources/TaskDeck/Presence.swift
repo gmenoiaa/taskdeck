@@ -48,6 +48,7 @@ extension AppStore {
         // The other Macs pick who notifies from where the user is: tell them at once.
         if wasHere != (activeSince != nil) { publishHostState() }
         if let offer = backdateOffer, Date().timeIntervalSince(offer.made) > 90 { backdateOffer = nil }
+        expireStatusQuestions()
     }
 
     private var lastTimerStop: Date? { tasks.flatMap(\.entries).compactMap(\.end).max() }

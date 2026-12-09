@@ -120,6 +120,12 @@ struct ProjectEditor: View {
                                 ForEach(activities) { Text($0.name).tag(Int?.some($0.id)) }
                             }
                         }
+                        Toggle("Offer to change the assignee when a card moves to another column",
+                               isOn: Binding(get: { project.askAssigneeOnMove ?? false }, set: { project.askAssigneeOnMove = $0 ? true : nil }))
+                        Text(project.kind == .github
+                             ? "Beside the question about the ticket's status. The person you pick is added to the ticket's assignees, and offered the next time a card goes to that column."
+                             : "Beside the question about the ticket's status. The person you pick is offered the next time a card goes to that column.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Text(project.kind == .github
                              ? "Optional for public repositories. The token is stored in the macOS Keychain."
                              : "The key is stored in the macOS Keychain, not in the data file.")

@@ -11,7 +11,10 @@ enum SyncSchema {
     //    Mac publishes the runners, agents and repositories it has (`HostState.runners`).
     // 5: a session can be monitoring (`SessionStatus.Kind.monitoring`, `PublishedSession.watching`);
     //    an older build cannot read a host record that says so.
-    static let current = 5
+    // 6: moving a card asks about its ticket's status (`NotificationSettings.askStatusOnMove`), and
+    //    a space remembers the status and the assignee picked for each column
+    //    (`Project.columnStatuses`, `columnAssignees`, `askAssigneeOnMove`).
+    static let current = 6
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user
