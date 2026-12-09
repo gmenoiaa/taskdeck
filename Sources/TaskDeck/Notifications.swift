@@ -75,6 +75,8 @@ extension AppStore {
     /// Orca is only asked in the background when a notification depends on the answer.
     var watchesSessionsInBackground: Bool {
         queueNeedsAttention || notify.sessions || notify.pullRequests || notify.badge == .waiting
+            // Or the Mac would stay awake, or fall asleep, on what a session was doing when the app was last in front.
+            || KeepAwake.Prefs.current.watchesSessions
     }
 
     /// One thing waiting for me: what the Dock badge counts and the toolbar's list shows.

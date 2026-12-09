@@ -108,6 +108,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   session it starts keeps the request id (`AgentSession.request`), so a request a merge brings back
   is not started twice. Each Mac publishes its runners, agents and repository names in its host
   record (`HostState.runners`); a Mac without that list is not offered.
+- "Keep this Mac awake" (`KeepAwake.swift`) is per Mac, in `UserDefaults`: an idle-sleep assertion
+  held whenever the app is open, or only while a ticked rule holds (a session of this Mac working
+  or monitoring, a task waiting in the agents' column for this Mac). `applyKeepAwake` runs every
+  ten seconds; a new rule is one more pref and one more case in `KeepAwake.reason`. It never keeps
+  the display on, and a closed lid still sleeps.
 - `swift test` runs the tests in `Tests/TaskDeckTests`.
 - Every saved task opens in the details sheet (`IssueDetailView`), with or without a ticket. One
   with no ticket to fetch (`isLocal`) shows its own description (`TaskItem.draft`) in the

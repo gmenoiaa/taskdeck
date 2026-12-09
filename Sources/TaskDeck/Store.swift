@@ -218,6 +218,8 @@ final class AppStore {
     @ObservationIgnored var publishedHost: HostState?
     /// Where an update stands (`Updater.swift`), and the checked app waiting to be installed.
     var update: UpdateState = .idle
+    /// Whether this Mac is being kept from sleeping now, and why.
+    var keepAwake: KeepAwakeState = .idle
     @ObservationIgnored var updateStaged: URL?
     @ObservationIgnored var updateLoop: Task<Void, Never>?
     /// Why this Mac is not answering other Macs; nil while it listens.
@@ -256,6 +258,7 @@ final class AppStore {
         // After launch: listening and the first sync must not hold up the window.
         Task { @MainActor [weak self] in self?.applySyncSettings() }
         startUpdateChecks()
+        applyKeepAwake()
         // Said outright: whether `didSet` runs for values set during init is easy to get wrong.
         Notifier.sound = notify.sound
         Notifier.channelSettings = notify.channels
@@ -317,6 +320,7 @@ final class AppStore {
                 self?.noticeReminders()
                 self?.trackPresence()
                 self?.noticeNoTimer()
+                self?.applyKeepAwake()
                 try? await Task.sleep(for: .seconds(10))
             }
         }
