@@ -31,6 +31,8 @@ struct NotificationSettings: Codable, Equatable {
     var noTimerWeekends = false
     /// Moving a card to an In progress column starts its timer.
     var autoStartInProgress = true
+    /// Moving a card to another column asks whether its ticket's status should change too.
+    var askStatusOnMove = true
     /// The banner's sound: empty for the macOS default, `none` for silence, otherwise the name
     /// of one of the system sounds bundled with the app ("Glass", "Submarine"…).
     var sound = ""
@@ -64,6 +66,7 @@ struct NotificationSettings: Codable, Equatable {
         workTo = try c.decodeIfPresent(Int.self, forKey: .workTo) ?? 19
         noTimerWeekends = try c.decodeIfPresent(Bool.self, forKey: .noTimerWeekends) ?? false
         autoStartInProgress = try c.decodeIfPresent(Bool.self, forKey: .autoStartInProgress) ?? true
+        askStatusOnMove = try c.decodeIfPresent(Bool.self, forKey: .askStatusOnMove) ?? true
         sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
         standup = try c.decodeIfPresent(Bool.self, forKey: .standup) ?? true
         reminders = try c.decodeIfPresent(Bool.self, forKey: .reminders) ?? true

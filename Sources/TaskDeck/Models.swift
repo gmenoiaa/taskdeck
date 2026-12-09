@@ -134,6 +134,14 @@ struct Project: Identifiable, Codable, Hashable {
     /// The repositories ticked for this space in runners other than Orca, by `SessionRunner.id`.
     /// Orca's stay in `orcaRepoIds`, where files from before there was a choice keep them.
     var runnerRepoIds: [String: [String]]?
+    /// The tracker status last picked when a card of this space went to a column, by column id:
+    /// what is offered the next time one goes there.
+    var columnStatuses: [String: String]?
+    /// The question about a moved card's ticket also offers to change who it is assigned to.
+    var askAssigneeOnMove: Bool?
+    /// Who the ticket was given to the last time a card of this space went to a column, by column
+    /// id, as the tracker names that person; empty for nobody.
+    var columnAssignees: [String: String]?
 
     static let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .red, .indigo]
     var color: Color { Project.palette[abs(colorIndex) % Project.palette.count] }

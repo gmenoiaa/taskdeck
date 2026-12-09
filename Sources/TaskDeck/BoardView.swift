@@ -606,8 +606,13 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             }
         }
         .overlay(alignment: .bottom) {
-            BackdateBanner().frame(maxWidth: 520).padding(.bottom, 16)
-                .animation(.easeOut(duration: 0.2), value: store.backdateOffer)
+            VStack(spacing: 8) {
+                StatusQuestionBanners()
+                BackdateBanner()
+            }
+            .frame(maxWidth: 520).padding(.bottom, 16)
+            .animation(.easeOut(duration: 0.2), value: store.backdateOffer)
+            .animation(.easeOut(duration: 0.2), value: store.statusQuestions)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
         // The menu bar carries the shortcuts, so each shows next to its command there.

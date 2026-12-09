@@ -101,6 +101,8 @@ final class AppStore {
     @ObservationIgnored var noTimerRemindedAt: Date?
     /// Set for a short while after a timer starts late: the choice to count from earlier.
     var backdateOffer: BackdateOffer?
+    /// Whether a moved card's ticket should change status too, waiting for an answer. Not saved.
+    var statusQuestions: [StatusQuestion] = []
     var isAway: Bool { !awayReasons.isEmpty }
     /// How many times a running entry has been reported as running long.
     @ObservationIgnored var longTimerReminders: [UUID: Int] = [:]
@@ -679,6 +681,7 @@ final class AppStore {
         // A search shows archived cards too; moving one is putting it back on the board, even
         // into the lane it was archived from.
         guard tasks[i].status != columnId || tasks[i].archived else { return }
+        let changedColumn = tasks[i].status != columnId
         tasks[i].archived = false
         let from = role(of: tasks[i].status)
         tasks[i].status = columnId
@@ -696,6 +699,8 @@ final class AppStore {
         if role(of: columnId) == .agents { tasks[i].runOn = queueTarget }
         if role(of: columnId) == .done { closeEntries(at: i) }
         save()
+        // Only here, where the user moved the card: the agent queue and merges set the column themselves.
+        if changedColumn, let column = column(columnId) { askStatus(afterMoving: id, to: column) }
     }
 
     /// Puts a task just above another one in a column, or last when `target` is nil, changing
