@@ -134,6 +134,9 @@ final class AppStore {
     /// When GitHub was last asked about each pull request, by `TaskPullRequest.id`, since launch.
     @ObservationIgnored private var pullRequestPolled: [String: Date] = [:]
     @ObservationIgnored private var pollingPullRequests = false
+    /// When the accounts were last searched for open pull requests no task lists, since launch.
+    @ObservationIgnored private var openPullRequestsSearched = Date.distantPast
+    @ObservationIgnored private var searchingOpenPullRequests = false
     /// The developer's own GitHub logins, read from gh at most every hour.
     @ObservationIgnored private var githubLogins: (logins: Set<String>, at: Date)?
     @ObservationIgnored var knownRepos: [SessionRepo] = []
@@ -309,7 +312,10 @@ final class AppStore {
                     // After Orca, which may have just reported a new one; and also when Orca is
                     // closed, since the pull requests are saved with their tasks. One Mac asks
                     // GitHub and announces; the answers sync to the others.
-                    if self?.isLead == true { await self?.refreshPullRequestStatuses() }
+                    if self?.isLead == true {
+                        await self?.linkOpenPullRequests()
+                        await self?.refreshPullRequestStatuses()
+                    }
                     self?.noticeSessionChanges()
                     await self?.runAgentQueue()
                 }
@@ -1175,7 +1181,10 @@ final class AppStore {
     /// without merging once a day, since it can be reopened. `force` is the refresh button: every
     /// one that is not merged, now.
     func refreshPullRequestStatuses(force: Bool = false) async {
-        if force { pullRequestPolled.removeAll() }
+        if force {
+            pullRequestPolled.removeAll()
+            await linkOpenPullRequests(force: true)
+        }
         let now = Date()
         var due: [PullRequestQuestion] = []
         for task in tasks where !task.archived {
@@ -1189,6 +1198,53 @@ final class AppStore {
             }
         }
         await askGitHub(about: Array(due.prefix(force ? 40 : 5)))
+    }
+
+    /// Searches every GitHub account gh is signed in to for the open pull requests the developer
+    /// wrote, and adds each one no task lists yet to the task it names: the ticket's address in
+    /// its title or description, or the ticket reference in its branch, title or description.
+    /// This is what finds a pull request no session of this app led to. One nothing names, or
+    /// that names several tasks alike, is left alone. Every ten minutes at most; `force` is the
+    /// refresh button. Returns how many were linked.
+    @discardableResult
+    func linkOpenPullRequests(force: Bool = false) async -> Int {
+        guard !searchingOpenPullRequests,
+              force || Date().timeIntervalSince(openPullRequestsSearched) > 600 else { return 0 }
+        searchingOpenPullRequests = true
+        defer { searchingOpenPullRequests = false }
+        openPullRequestsSearched = Date()
+        var found: [(pr: GitHub.OpenPullRequest, account: String)] = []
+        for account in await GitHub.accounts() {
+            // An account that did not answer is skipped; the next round asks it again.
+            for pr in await GitHub.openPullRequests(account: account) ?? []
+            where !found.contains(where: { $0.pr.id == pr.id }) {
+                found.append((pr, account))
+            }
+        }
+        return link(found)
+    }
+
+    /// Adds the pull requests to the tasks they name. One a task already lists is skipped, also
+    /// when that task is archived or the pull request was taken off its list by hand: either way
+    /// someone already decided where it belongs.
+    private func link(_ found: [(pr: GitHub.OpenPullRequest, account: String)]) -> Int {
+        let listed = Set(tasks.flatMap { $0.pullRequests ?? [] }.map(\.id))
+        let open = tasks.filter { !$0.archived }
+        var linked = 0
+        for (pr, account) in found where !listed.contains(pr.id) {
+            guard let id = PullRequestLinks.task(for: pr, among: open, spaces: projects),
+                  let i = tasks.firstIndex(where: { $0.id == id }) else { continue }
+            var entry = TaskPullRequest(slug: pr.slug, number: pr.number, account: account)
+            // Shown at once; `checkedAt` stays nil, so the next round reads the rest from GitHub.
+            entry.title = pr.title
+            entry.state = "open"
+            entry.draft = pr.draft
+            entry.createdAt = pr.createdAt
+            tasks[i].pullRequests = (tasks[i].pullRequests ?? []) + [entry]
+            linked += 1
+        }
+        if linked > 0 { save() }
+        return linked
     }
 
     /// Reads the pull requests from GitHub, a few at a time, and keeps and announces what they say.

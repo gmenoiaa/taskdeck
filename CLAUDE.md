@@ -136,6 +136,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   edited and deleted in the tracker (`TicketFetcher.editComment` / `deleteComment`), only one's
   own (`Comment.authorId` against `TicketOptions.me`), starting from the tracker's own text
   (`Comment.raw`, or asked from Jira). Redmine has no delete: the note is saved empty.
+- The lead Mac also searches every `gh` account for the developer's open pull requests, every ten
+  minutes and on the refresh button (`AppStore.linkOpenPullRequests`), and adds one no task lists
+  to the task it names (`PullRequestLinks.swift`): the ticket's address, or the ticket reference in
+  the branch, title or description. One that names no task, or several alike, is left alone, and
+  one a task already lists (archived, or taken off by hand) is never linked again.
 - Agent sessions run through a `SessionRunner` (`Sessions.swift`); Orca is `OrcaRunner` (`Orca.swift`).
   Views and the store go through the runner or `Runners`, never a runner type directly, and hide what
   a runner's `capabilities` lack. The runner and the agent resolve session, then space
