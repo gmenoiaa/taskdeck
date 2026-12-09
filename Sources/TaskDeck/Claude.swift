@@ -162,24 +162,19 @@ enum Claude {
     If the ticket is unclear or contradicts itself, say so plainly instead of guessing. When comments \
     change or overrule the description, give the current state and say that it changed.
 
-    Answer in Markdown with these sections, in this order. Leave out a section that has nothing to say:
+    Keep the answer small: the reader wants to know the ticket at a glance, and can read the ticket \
+    itself for the rest. Write at most 120 words in all, whatever the length of the ticket. Give \
+    only what the reader needs to start the work, and leave out background, history and detail.
 
-    ## Summary
-    Two or three sentences: what the ticket is about and why it exists.
+    Answer in Markdown with these parts, in this order, and no headings:
 
-    ## What to do
-    The work that the ticket asks for, as a list.
+    1. One or two sentences: what the ticket is about and why it exists.
+    2. A list of the work that the ticket asks for, as it stands after the comments. At most five \
+    items, each on one line. Join small items so the list stays short.
+    3. Only if something stops the work: one line that starts with **Not clear:** or **Waiting:** \
+    and says what is open or who must answer.
 
-    ## Done when
-    The conditions that show the work is complete, if the ticket gives them.
-
-    ## Current state
-    What the comments add: decisions, progress, and who waits for whom.
-
-    ## Not clear
-    Questions the ticket leaves open and that the reader must ask someone.
-
-    Start directly with the Summary heading. Write in English, even if the ticket is in another language.
+    Start directly with the first sentence. Write in English, even if the ticket is in another language.
     """
 
     /// The ticket as plain text for the model: every field, the full description and all comments.
