@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// Logs a task's not-yet-logged time to Redmine: one Redmine entry per tracked stretch (each stop of the timer).
+/// The activity is always Development (`RedmineClient.loggingActivityId`).
 struct LogTimeView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -19,10 +20,10 @@ struct LogTimeView: View {
     }
 
     @State private var rows: [DayRow] = []
-    @State private var activities: [RedmineClient.Activity] = []
-    @State private var activityId: Int?
     @State private var comment = ""
     @State private var busy = false
+    @State private var sent = 0
+    @State private var sendTotal = 0
     @State private var suggesting = false
     @State private var suggested = false
     @State private var suggestionSource = "the ticket"
@@ -118,10 +119,6 @@ struct LogTimeView: View {
                 .buttonStyle(.borderless)
                 .help("Logs hours that weren't tracked in the app")
                 Section {
-                    Picker("Activity", selection: $activityId) {
-                        Text("Redmine default").tag(Int?.none)
-                        ForEach(activities) { Text($0.name).tag(Int?.some($0.id)) }
-                    }
                     HStack {
                         TextField("Comment", text: $comment,
                                   prompt: Text(suggesting ? "Claude is writing a proposal…" : "required"))
@@ -157,8 +154,17 @@ struct LogTimeView: View {
             }
             .formStyle(.grouped)
 
+            if busy {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: Double(sent), total: Double(max(sendTotal, 1)))
+                    Text("Logging \(min(sent + 1, sendTotal)) of \(sendTotal)…")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+            }
+
             HStack {
-                if busy { ProgressView().controlSize(.small) }
                 Spacer()
                 if !pending.isEmpty && !suggesting && comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("Add a comment to log").font(.caption).foregroundStyle(.secondary)
@@ -201,21 +207,9 @@ struct LogTimeView: View {
             return DayRow(day: cal.startOfDay(for: entry.start), span: span,
                           hours: String(format: "%.2f", hours), entryIds: [entry.id])
         }
-        activityId = project?.defaultActivityId
-
-        guard let project, let client = RedmineClient(project: project) else {
+        if let project, RedmineClient(project: project) == nil {
             failed = true
             message = "Set the space's base URL and API key in Settings → Spaces."
-            return
-        }
-        do {
-            activities = try await client.activities()
-            if activityId == nil {
-                activityId = activities.first { $0.is_default == true }?.id
-            }
-        } catch {
-            failed = true
-            message = "Could not load activities: \(error.localizedDescription)"
         }
     }
 
@@ -255,6 +249,17 @@ struct LogTimeView: View {
         message = nil
         failed = false
         defer { busy = false }
+        sent = 0
+        sendTotal = pending.filter { (parse($0.hours) ?? 0) > 0 }.count
+
+        let activityId: Int?
+        do {
+            activityId = try await client.loggingActivityId(fallback: project.defaultActivityId)
+        } catch {
+            failed = true
+            message = "Could not read the activities from Redmine: \(error.localizedDescription)"
+            return
+        }
 
         var total = 0.0
         for i in rows.indices where rows[i].include && !rows[i].done {
@@ -266,6 +271,7 @@ struct LogTimeView: View {
                 store.markLogged(task: taskId, entries: rows[i].entryIds)
                 rows[i].done = true
                 total += hours
+                sent += 1
             } catch {
                 failed = true
                 message = "Failed on \(rows[i].day.formatted(date: .abbreviated, time: .omitted)): \(error.localizedDescription)"

@@ -241,6 +241,14 @@ struct RedmineClient {
             .time_entry_activities.filter { $0.active ?? true }
     }
 
+    /// The activity every time entry is logged under: the one named "Development". A Redmine
+    /// without one falls back to the space's default activity, then to Redmine's own default.
+    func loggingActivityId(fallback: Int?) async throws -> Int? {
+        let list = try await activities()
+        return list.first { $0.name.caseInsensitiveCompare("Development") == .orderedSame }?.id
+            ?? fallback ?? list.first { $0.is_default == true }?.id
+    }
+
     func logTime(issueId: Int, hours: Double, day: Date, activityId: Int?, comments: String) async throws {
         let df = DateFormatter()
         df.calendar = Calendar(identifier: .gregorian)
