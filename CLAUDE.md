@@ -125,6 +125,17 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   Orca and the branch lookup report and never removes one; `refreshPullRequestStatuses` reads each
   from GitHub through `gh`. Cards, the detail tab, the bell and the notifications read that saved
   list, not `SessionStatus`, which knows one pull request per worktree and only while its runner answers.
+- A card shows every open pull request of its task, up to three, and counts the others in one
+  chip ("+2 merged") that opens the PRs tab (`TaskItem.cardPullRequests`, `PullRequestBadges`).
+  Where one must stand for the task (menu bar, "Open pull request"), it is the newest open one,
+  else the newest (`headlinePullRequest`): a merged one never hides one that still waits.
+- A card's timer is the last view of the pills' `FlowLayout` (`pinsLast`), pinned to the bottom
+  trailing corner, so the pills use the whole width and only their last line makes room for it.
+- In the details sheet the header is the space, ticket and title only. What the tracker says is
+  in the first tab above the description; the reminder is in the Notes tab. Comments can be
+  edited and deleted in the tracker (`TicketFetcher.editComment` / `deleteComment`), only one's
+  own (`Comment.authorId` against `TicketOptions.me`), starting from the tracker's own text
+  (`Comment.raw`, or asked from Jira). Redmine has no delete: the note is saved empty.
 - Agent sessions run through a `SessionRunner` (`Sessions.swift`); Orca is `OrcaRunner` (`Orca.swift`).
   Views and the store go through the runner or `Runners`, never a runner type directly, and hide what
   a runner's `capabilities` lack. The runner and the agent resolve session, then space

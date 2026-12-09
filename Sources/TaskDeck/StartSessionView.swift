@@ -862,64 +862,27 @@ struct SessionsList: View {
             ForEach(Array(sessions)) { session in
                 let status = store.status(of: session)
                 let runner = Runners.label(of: session)
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(session.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                            SessionBadge(status: status, count: 1)
-                        }
-                        Text("\(session.isRemote ? "On \(store.hostName(session.host)) · " : "")\(agentLabel(session))\(session.claudeHome.map { " (\($0))" } ?? "")\(session.githubAccount.map { " · gh \($0)" } ?? "") · \(session.repoName) · \(Self.started.string(from: session.startedAt))")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        // What the agent last said, so the user can decide without opening the runner.
-                        if let status, status.kind != .working, let message = status.lastMessage, !message.isEmpty {
-                            Text(message).font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(3).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        } else if let status, status.kind == .working, let tool = status.tool {
-                            Text("Running \(tool)…").font(.caption).foregroundStyle(.secondary)
-                        }
-                        if let status, status.kind == .monitoring, let watching = status.watching {
-                            Text("Waits on: \(watching)").font(.caption).foregroundStyle(.secondary)
-                        }
+                // The buttons share the name's line, so what the agent last said has the whole
+                // width below instead of a column squeezed beside them.
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(session.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                        SessionBadge(status: status, count: 1)
+                        Spacer(minLength: 8)
+                        actions(session, status: status, runner: runner)
                     }
-                    Spacer(minLength: 8)
-                    if let pr = status?.prURL {
-                        Button("Open PR") { Browser.open(pr, space: store.project(store.task(taskId)?.projectId)) }
+                    Text("\(session.isRemote ? "On \(store.hostName(session.host)) · " : "")\(agentLabel(session))\(session.claudeHome.map { " (\($0))" } ?? "")\(session.githubAccount.map { " · gh \($0)" } ?? "") · \(session.repoName) · \(Self.started.string(from: session.startedAt))")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    // What the agent last said, so the user can decide without opening the runner.
+                    if let status, status.kind != .working, let message = status.lastMessage, !message.isEmpty {
+                        Text(message).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(3).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if let status, status.kind == .working, let tool = status.tool {
+                        Text("Running \(tool)…").font(.caption).foregroundStyle(.secondary)
                     }
-                    if Runners.of(session)?.capabilities.contains(.reveal) == true {
-                        Button("Open in \(runner)") { Task { await Runners.reveal(session) } }
-                    } else if session.isRemote, session.runnerId == ClaudeCodeRunner.id {
-                        Button("Open over SSH") { Task { await Runners.reveal(session) } }
-                            .help("Opens it in a terminal here, attached on \(store.hostName(session.host)) over SSH.")
-                    }
-                    // A working session cannot be removed, so without this one started by mistake
-                    // could only be ended in the runner itself.
-                    if stoppingIds.contains(session.id) {
-                        ProgressView().controlSize(.small).help("Stopping the session in \(runner)…")
-                    } else if store.canStop(session) {
-                        Button { stopping = session } label: {
-                            Image(systemName: "stop.circle")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Stop the agent in \(runner). The worktree stays, and can then be removed.")
-                    }
-                    if let id = session.worktreeId, store.removingWorktrees.contains(id) {
-                        ProgressView().controlSize(.small).help("Removing the worktree in \(runner)…")
-                    } else if let task = store.task(taskId), store.removableSessions(of: task).contains(session) {
-                        Button { removing = [TaskWorktree(taskId: taskId, session: session)] } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Remove the worktree in \(runner): its checkout is deleted.")
-                    }
-                    // A worktree matched by its name would only be found again on the next refresh.
-                    // Another Mac's session is that Mac's to forget.
-                    if !session.agent.isEmpty, !session.isRemote {
-                        Button { store.removeSession(session.id, from: taskId) } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Remove from this list. The worktree stays in \(runner).")
+                    if let status, status.kind == .monitoring, let watching = status.watching {
+                        Text("Waits on: \(watching)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding(10)
@@ -945,6 +908,66 @@ struct SessionsList: View {
             Button("OK") {}
         } message: {
             Text(stopFailure ?? "")
+        }
+    }
+
+    /// Opening is what a row is for, so those are the buttons, small and without the app's red.
+    /// Stopping and the two ways of removing are in a menu that names them: as three bare icons
+    /// in a row they were easy to mix up, and two of them cannot be undone.
+    @ViewBuilder
+    private func actions(_ session: AgentSession, status: SessionStatus?, runner: String) -> some View {
+        let task = store.task(taskId)
+        let canStop = !stoppingIds.contains(session.id) && store.canStop(session)
+        let removingNow = session.worktreeId.map(store.removingWorktrees.contains) ?? false
+        let canRemove = !removingNow && (task.map { store.removableSessions(of: $0).contains(session) } ?? false)
+        // A worktree matched by its name would only be found again on the next refresh.
+        // Another Mac's session is that Mac's to forget.
+        let canForget = !session.agent.isEmpty && !session.isRemote
+        HStack(spacing: 6) {
+            if stoppingIds.contains(session.id) {
+                ProgressView().controlSize(.small).help("Stopping the session in \(runner)…")
+            }
+            if removingNow {
+                ProgressView().controlSize(.small).help("Removing the worktree in \(runner)…")
+            }
+            Group {
+                if let pr = status?.prURL {
+                    Button("Open PR") { Browser.open(pr, space: store.project(task?.projectId)) }
+                        .help("Open the session's pull request in the browser")
+                }
+                if Runners.of(session)?.capabilities.contains(.reveal) == true {
+                    Button("Open in \(runner)") { Task { await Runners.reveal(session) } }
+                } else if session.isRemote, session.runnerId == ClaudeCodeRunner.id {
+                    Button("Open over SSH") { Task { await Runners.reveal(session) } }
+                        .help("Opens it in a terminal here, attached on \(store.hostName(session.host)) over SSH.")
+                }
+            }
+            .controlSize(.small)
+            .tint(nil)
+            if canStop || canRemove || canForget {
+                Menu {
+                    // A working session cannot be removed, so without this one started by
+                    // mistake could only be ended in the runner itself.
+                    if canStop {
+                        Button("Stop Agent…") { stopping = session }
+                    }
+                    if canRemove {
+                        Button("Remove Worktree in \(runner)…", role: .destructive) {
+                            removing = [TaskWorktree(taskId: taskId, session: session)]
+                        }
+                    }
+                    if canForget {
+                        if canStop || canRemove { Divider() }
+                        Button("Take Off This List") { store.removeSession(session.id, from: taskId) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .tint(nil)
+                .help(canForget ? "Stop or remove this session. Taking it off the list leaves the worktree in \(runner)."
+                                : "Stop or remove this session")
+            }
         }
     }
 

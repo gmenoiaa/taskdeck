@@ -33,11 +33,13 @@ struct PullRequestsList: View {
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(add)
                 Button("Add", action: add).disabled(CodeReview.pullRequest(link) == nil)
+                    .tint(nil)
                 if refreshing {
                     ProgressView().controlSize(.small)
                 } else {
                     Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
                         .help("Ask GitHub again now. Open pull requests are read every five minutes anyway.")
                 }
             }
@@ -48,43 +50,50 @@ struct PullRequestsList: View {
         }
     }
 
+    /// The buttons share the title's line, as in the sessions list, small and without the app's
+    /// red: in red three of them read as warnings, and only taking one off the list is a removal.
     private func row(_ pr: TaskPullRequest) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    PullRequestBadge(pr)
-                    Text(pr.title ?? "\(pr.slug)#\(pr.number)").font(.callout.weight(.medium)).lineLimit(1)
-                }
-                Text(facts(pr)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                if pr.checkedAt != nil, pr.isOpen {
-                    HStack(spacing: 6) {
-                        if let review = review(pr) { chip(review.text, review.color) }
-                        if let checks = pr.checks { chip("Checks \(checks)", checks == "failing" ? .red : checks == "passing" ? .green : .secondary) }
-                        if pr.conflict == true { chip("Merge conflict", .red) }
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            if let task, store.sessionToAsk(about: pr, task: task) != nil {
-                let asks = PullRequestAsk.fitting(pr)
-                if !asks.isEmpty {
-                    Menu("Ask Session") {
-                        ForEach(asks, id: \.self) { ask in
-                            Button(ask.button) { store.ask(ask, pullRequest: pr.id, task: task.id) }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                PullRequestBadge(pr)
+                Text(pr.title ?? "\(pr.slug)#\(pr.number)").font(.callout.weight(.medium)).lineLimit(1)
+                Spacer(minLength: 8)
+                Group {
+                    if let task, store.sessionToAsk(about: pr, task: task) != nil {
+                        let asks = PullRequestAsk.fitting(pr)
+                        if !asks.isEmpty {
+                            Menu("Ask Session") {
+                                ForEach(asks, id: \.self) { ask in
+                                    Button(ask.button) { store.ask(ask, pullRequest: pr.id, task: task.id) }
+                                }
+                            }
+                            .fixedSize()
+                            .help("Sends the pull request's session a message about it, as if typed there.")
                         }
                     }
-                    .fixedSize()
-                    .help("Sends the pull request's session a message about it, as if typed there.")
+                    if let page = pr.url {
+                        Button("Open") { Browser.open(page, space: space) }
+                            .help("Open the pull request in the browser")
+                    }
+                }
+                .controlSize(.small)
+                .tint(nil)
+                Button { store.forgetPullRequest(pr.id, from: taskId) } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Take it off this task's list. Nothing changes on GitHub.")
+            }
+            Text(facts(pr)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            if pr.checkedAt != nil, pr.isOpen {
+                HStack(spacing: 6) {
+                    if let review = review(pr) { chip(review.text, review.color) }
+                    if let checks = pr.checks { chip("Checks \(checks)", checks == "failing" ? .red : checks == "passing" ? .green : .secondary) }
+                    if pr.conflict == true { chip("Merge conflict", .red) }
                 }
             }
-            if let page = pr.url {
-                Button("Open") { Browser.open(page, space: space) }
-            }
-            Button { store.forgetPullRequest(pr.id, from: taskId) } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
-                .help("Take it off this task's list. Nothing changes on GitHub.")
         }
         .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 

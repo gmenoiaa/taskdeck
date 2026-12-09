@@ -7,6 +7,11 @@ struct TicketDetail {
         let author: String
         let date: String
         let body: String
+        /// The text as the tracker holds it (Textile, wiki markup), which is what an edit starts
+        /// from; nil when only a converted copy was read. Optional so cached tickets still load.
+        var raw: String?
+        /// Who wrote it, in the form `TicketOptions.me` has: only my own get Edit and Delete.
+        var authorId: String?
     }
 
     var kindLabel: String?
@@ -196,7 +201,8 @@ enum TicketFetcher {
         if let parent = issue.parent { d.links["Parent"] = URL(string: "\(base)/issues/\(parent.id)") }
         d.comments = (issue.journals ?? []).map {
             .init(id: "\($0.id)", author: $0.user?.name ?? "—",
-                  date: RedmineDate.pretty($0.created_on), body: md($0.notes))
+                  date: RedmineDate.pretty($0.created_on), body: md($0.notes),
+                  raw: $0.notes ?? "", authorId: $0.user?.id.map { "\($0)" })
         }
         return d
     }
@@ -284,7 +290,9 @@ enum TicketFetcher {
             return .init(id: (c["id"] as? String) ?? "\(i)",
                          author: (author?["displayName"] as? String) ?? (author?["name"] as? String) ?? "—",
                          date: RedmineDate.pretty(c["created"] as? String),
-                         body: richText(c["body"]))
+                         body: richText(c["body"]),
+                         // Cloud gives structured text here; its wiki markup is read when an edit starts.
+                         raw: c["body"] as? String, authorId: author.flatMap(jiraPerson)?.id)
         }
         return d
     }
@@ -370,7 +378,8 @@ enum TicketFetcher {
                 .init(id: (c["id"] as? Int).map(String.init) ?? "\(i)",
                       author: login(c["user"]) ?? "—",
                       date: RedmineDate.pretty(c["created_at"] as? String),
-                      body: (c["body"] as? String) ?? "")
+                      body: (c["body"] as? String) ?? "",
+                      raw: c["body"] as? String, authorId: login(c["user"]))
             }
         }
         return d

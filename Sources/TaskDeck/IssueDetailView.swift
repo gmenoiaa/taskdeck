@@ -9,6 +9,12 @@ struct IssueDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let taskId: UUID
 
+    /// `tab` is where the sheet opens; a tab the task does not have falls back to the ticket.
+    init(taskId: UUID, tab: Tab = .ticket) {
+        self.taskId = taskId
+        _tab = State(initialValue: tab)
+    }
+
     @State private var detail: TicketDetail?
     @State private var myEntries: [RedmineClient.SpentEntry] = []
     // True from the start, so the sheet opens on the spinner and not on a half-filled screen.
@@ -16,7 +22,7 @@ struct IssueDetailView: View {
     @State private var error: String?
     @State private var entriesError: String?
     enum Tab { case ticket, comments, sessions, pullRequests, time, notes }
-    @State private var tab = Tab.ticket
+    @State private var tab: Tab
     @State private var showLog = false
     @State private var showSession = false
     @State private var creatingTicket = false
@@ -26,6 +32,13 @@ struct IssueDetailView: View {
     @State private var newComment = ""
     @State private var posting = false
     @State private var postError: String?
+    /// The comment being edited, and its text in the tracker's own format.
+    @State private var editingComment: String?
+    @State private var editedText = ""
+    /// The comment a change is being sent for, or whose text is being read to edit it.
+    @State private var busyComment: String?
+    @State private var commentError: (id: String, text: String)?
+    @State private var deletingComment: TicketDetail.Comment?
     @State private var explanation = ""
     @State private var explaining = false
     @State private var explainError: String?
@@ -36,7 +49,6 @@ struct IssueDetailView: View {
     @State private var changing = false
     @State private var changeError: String?
     @State private var showEstimates = false
-    @State private var pickingDue = false
     @State private var pickingReminder = false
     @State private var estimateText = ""
     @State private var devEstimateText = ""
@@ -70,7 +82,8 @@ struct IssueDetailView: View {
     private var content: some View {
             header
             Picker("View", selection: $tab) {
-                Text("Description").tag(Tab.ticket)
+                // With a ticket the tab holds what the tracker says about it, above its description.
+                Text(isLocal ? "Description" : "Ticket").tag(Tab.ticket)
                 // Comments live on the ticket.
                 if !isLocal { Text(detail == nil ? "Comments" : "Comments (\(comments.count))").tag(Tab.comments) }
                 // Only there when the task has sessions.
@@ -102,8 +115,9 @@ struct IssueDetailView: View {
                                 MarkdownView(text: text)
                             }
                         } else if let detail {
+                            facts(detail)
+                            trackerErrors
                             if explaining || !explanation.isEmpty || explainError != nil { explanationBox }
-                            // No heading: the tab already says what this is.
                             let text = detail.description.trimmingCharacters(in: .whitespacesAndNewlines)
                             if detail.markdown && !text.isEmpty {
                                 MarkdownView(text: text)
@@ -124,16 +138,26 @@ struct IssueDetailView: View {
                             }
                             ForEach(comments.reversed()) { c in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
+                                    HStack(spacing: 8) {
                                         Text(c.author).font(.callout.weight(.semibold))
                                         Spacer()
                                         Text(c.date).font(.caption).foregroundStyle(.secondary)
+                                        if busyComment == c.id {
+                                            ProgressView().controlSize(.small)
+                                        } else if isMine(c), editingComment != c.id {
+                                            commentButtons(c)
+                                        }
                                     }
-                                    if detail.markdown {
+                                    if editingComment == c.id {
+                                        commentEditor(c)
+                                    } else if detail.markdown {
                                         MarkdownView(text: c.body)
                                     } else {
                                         Text(c.body).textSelection(.enabled)
                                             .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    if let commentError, commentError.id == c.id {
+                                        Text(commentError.text).font(.caption).foregroundStyle(.red).textSelection(.enabled)
                                     }
                                 }
                                 .padding(10)
@@ -288,6 +312,13 @@ struct IssueDetailView: View {
         .sheet(item: $editing) { task in
             TaskEditor(task: task).environment(store)
         }
+        .confirmationDialog("Delete this comment?", isPresented: Binding(
+            get: { deletingComment != nil }, set: { if !$0 { deletingComment = nil } }), presenting: deletingComment) { comment in
+            Button("Delete Comment", role: .destructive) { Task { await deleteComment(comment) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It is deleted in \(project?.kind.label ?? "the tracker") for everyone. This cannot be undone.")
+        }
         .confirmationDialog("Delete “\(task.map { $0.title.isEmpty ? $0.displayRef : $0.title } ?? "")”?",
                             isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) {
@@ -333,7 +364,19 @@ struct IssueDetailView: View {
     }
 
     /// The user's own notes about the task. They are never posted to the tracker.
+    @ViewBuilder
     private var notesSection: some View {
+        // The reminder is here with the notes: both are what I told myself about the task, and
+        // neither goes to the tracker.
+        if let task {
+            section("Reminder") {
+                HStack(spacing: 8) {
+                    reminderMenu(task)
+                    Text("A notification about this task at a time you pick. It is kept in TaskDeck only.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
         section("My notes") {
             NotesEditor(notes: Binding(get: { task?.noteList ?? [] }, set: { store.setNotes(taskId, $0) }),
                         tracker: project?.kind.label, review: project?.review)
@@ -446,6 +489,95 @@ struct IssueDetailView: View {
         }
     }
 
+    /// Only my own comments can be changed from here: the tracker would refuse most others, and
+    /// a button that deletes somebody else's words is not one to offer by default.
+    private func isMine(_ comment: TicketDetail.Comment) -> Bool {
+        guard let me = options?.me, let author = comment.authorId else { return false }
+        return me == author
+    }
+
+    private func commentButtons(_ comment: TicketDetail.Comment) -> some View {
+        HStack(spacing: 8) {
+            Button { Task { await startEditing(comment) } } label: { Image(systemName: "pencil") }
+                .help("Edit this comment in \(project?.kind.label ?? "the tracker")")
+            Button { deletingComment = comment } label: { Image(systemName: "trash") }
+                .help("Delete this comment in \(project?.kind.label ?? "the tracker")")
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .disabled(busyComment != nil || editingComment != nil)
+    }
+
+    private func commentEditor(_ comment: TicketDetail.Comment) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextEditor(text: $editedText)
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .frame(minHeight: 70, maxHeight: 240)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.15)))
+                .disabled(busyComment != nil)
+            HStack {
+                Text("Changes the comment on \(project?.kind.label ?? "tracker") · \(formatHint)")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { editingComment = nil; commentError = nil }
+                    .disabled(busyComment != nil)
+                Button("Save") { Task { await saveComment(comment) } }
+                    .disabled(busyComment != nil || editedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .controlSize(.small)
+        }
+    }
+
+    private func startEditing(_ comment: TicketDetail.Comment) async {
+        guard let task, let project else { return }
+        busyComment = comment.id
+        commentError = nil
+        defer { busyComment = nil }
+        do {
+            editedText = try await TicketFetcher.commentSource(project: project, ref: task.ref, url: task.url, comment: comment)
+            editingComment = comment.id
+        } catch {
+            commentError = (comment.id, "Could not read the comment to edit it: \(error.localizedDescription)")
+        }
+    }
+
+    private func saveComment(_ comment: TicketDetail.Comment) async {
+        guard let task, let project else { return }
+        let text = editedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        busyComment = comment.id
+        commentError = nil
+        do {
+            try await TicketFetcher.editComment(project: project, ref: task.ref, url: task.url, id: comment.id, text: text)
+            editingComment = nil
+            await load()
+        } catch {
+            commentError = (comment.id, "Could not save: \(error.localizedDescription)")
+        }
+        busyComment = nil
+    }
+
+    private func deleteComment(_ comment: TicketDetail.Comment) async {
+        guard let task, let project else { return }
+        busyComment = comment.id
+        commentError = nil
+        do {
+            try await TicketFetcher.deleteComment(project: project, ref: task.ref, url: task.url, id: comment.id)
+            await load()
+            // The ticket was read again: if the comment is still in it, the tracker kept it
+            // without saying so.
+            if error == nil, comments.contains(where: { $0.id == comment.id }) {
+                commentError = (comment.id, "\(project.kind.label) answered without an error, but the comment is still there.")
+            }
+        } catch {
+            commentError = (comment.id, "Could not delete: \(error.localizedDescription)")
+        }
+        busyComment = nil
+    }
+
     private func postComment() async {
         guard let task, let project else { return }
         let text = newComment.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -498,24 +630,28 @@ struct IssueDetailView: View {
                 .contextMenu {
                     if let link = task.flatMap({ URL(string: $0.url) }), link.scheme != nil { linkMenu(link) }
                 }
-            if let detail, !isLocal { facts(detail) }
-            if let changeError {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Label(changeError, systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.red).textSelection(.enabled)
-                    if let detour {
-                        Button("Go through \(detour.via.name)") {
-                            Task { await setStatus(detour.target, via: detour.via) }
-                        }
-                        .disabled(changing)
-                    }
-                }
-            } else if let optionsError, detail != nil {
-                Text("Status and assignee cannot be changed here: \(optionsError)")
-                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            }
         }
         .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
+    }
+
+    /// Why a change of status or assignee did not go through, under the box it was made in.
+    @ViewBuilder
+    private var trackerErrors: some View {
+        if let changeError {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(changeError, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                if let detour {
+                    Button("Go through \(detour.via.name)") {
+                        Task { await setStatus(detour.target, via: detour.via) }
+                    }
+                    .disabled(changing)
+                }
+            }
+        } else if let optionsError {
+            Text("Status and assignee cannot be changed here: \(optionsError)")
+                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
     }
 
     @ViewBuilder
@@ -534,11 +670,10 @@ struct IssueDetailView: View {
         }
     }
 
-    /// Where the ticket stands, in one box under the title: status and assignee first, since those
-    /// two can be changed, then what the tracker says about it.
+    /// Where the ticket stands, in one box at the top of its tab: status and assignee first, since
+    /// those two can be changed, then what the tracker says about it. Nothing the app keeps is here.
     private func facts(_ detail: TicketDetail) -> some View {
-        // "Due" has a row of its own below, where it can be set.
-        let plain = detail.meta.filter { ($0.0 != "Assignee" || options == nil) && $0.0 != "Due" }
+        let plain = detail.meta.filter { $0.0 != "Assignee" || options == nil }
         // A long value (a parent ticket's title) gets a line of its own instead of a narrow column.
         let short = plain.filter { $0.1.count <= 30 }
         let long = plain.filter { $0.1.count > 30 }
@@ -558,7 +693,6 @@ struct IssueDetailView: View {
                     }
                 }
                 if let options { fact("Assignee") { assigneeMenu(options) } }
-                if let task { fact("Column") { columnMenu(task) } }
                 if detail.tracksEstimate {
                     fact("Estimate") {
                         estimatePill(detail.estimatedHours, detail)
@@ -569,9 +703,6 @@ struct IssueDetailView: View {
                         fact("Dev est.") { estimatePill(dev.hours, detail) }
                     }
                 }
-                if let task { fact("Due") { dueMenu(task) } }
-                if let task { fact("Reminder") { reminderMenu(task) } }
-                if let task, sessionCount > 0 { fact("Session") { sessionPills(task) } }
                 ForEach(short, id: \.0) { item in
                     fact(item.0) { factValue(item, in: detail) }
                 }
@@ -599,46 +730,6 @@ struct IssueDetailView: View {
         } else {
             Text(item.1).textSelection(.enabled)
         }
-    }
-
-    /// One badge per agent session, newest first; a click opens it in its runner. The full rows are in
-    /// the Sessions tab.
-    private func sessionPills(_ task: TaskItem) -> some View {
-        HStack(spacing: 4) {
-            ForEach(Array(store.sessions(of: task).reversed().prefix(3))) { session in
-                let link = store.status(of: session)?.badgeLink
-                Button {
-                    if let link { Browser.open(link, space: project) } else { Task { await Runners.reveal(session) } }
-                } label: {
-                    SessionBadge(status: store.status(of: session), count: 1)
-                }
-                .buttonStyle(.plain)
-                .help(link != nil ? "\(session.name) — open the pull request" : "\(session.name) — open in \(Runners.label(of: session))")
-                .contextMenu { Button("Open Session in \(Runners.label(of: session))") { Task { await Runners.reveal(session) } } }
-            }
-            if sessionCount > 3 {
-                Button("+\(sessionCount - 3)") { tab = .sessions }
-                    .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    /// The board column the task is in. This moves the card only; the tracker is not told.
-    private func columnMenu(_ task: TaskItem) -> some View {
-        let current = store.columns.first { $0.id == task.status }
-        return Menu {
-            ForEach(store.columns) { column in
-                Button { store.move(taskId, to: column.id) } label: {
-                    if column.id == task.status { Label(column.displayName, systemImage: "checkmark") }
-                    else { Text(column.displayName) }
-                }
-                .disabled(column.id == task.status)
-            }
-        } label: {
-            pill(current?.displayName ?? "—", editable: true, icon: "rectangle.split.3x1")
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Move the card to another column of the board")
     }
 
     private func fact<Value: View>(_ label: String, @ViewBuilder _ value: () -> Value) -> some View {
@@ -775,22 +866,6 @@ struct IssueDetailView: View {
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help(task.reminderList.isEmpty ? "Get a notification about this task at a time you pick. It is kept in TaskDeck only." : Reminders.help(task))
         .popover(isPresented: $pickingReminder, arrowEdge: .bottom) { ReminderPicker(taskId: taskId).environment(store) }
-    }
-
-    private func dueMenu(_ task: TaskItem) -> some View {
-        Menu {
-            DueMenuItems(task: task) { pickingDue = true }
-        } label: {
-            if let due = task.due {
-                pill(Due.label(due) + (task.dueDate == nil ? " · ticket" : ""), editable: true, icon: "calendar")
-                    .foregroundStyle(Due.color(due) == .secondary ? Color.primary : Due.color(due))
-            } else {
-                pill("None", editable: true).foregroundStyle(.secondary)
-            }
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help(task.due == nil ? "Set a due date. It is kept in TaskDeck only." : Due.help(task))
-        .popover(isPresented: $pickingDue, arrowEdge: .bottom) { DuePicker(taskId: taskId).environment(store) }
     }
 
     /// A pill like Status and Assignee: the value, or "Not set" in orange, and a click to edit.

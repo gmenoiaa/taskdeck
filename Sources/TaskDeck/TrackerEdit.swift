@@ -96,6 +96,80 @@ extension TicketFetcher {
         }
     }
 
+    // MARK: Comments
+
+    /// The text an edit of a comment starts from, as the tracker holds it. Jira Cloud is asked
+    /// for it: the ticket was read as structured text, and sending back the Markdown made from
+    /// that would lose its formatting.
+    static func commentSource(project: Project, ref: String, url: String, comment: TicketDetail.Comment) async throws -> String {
+        if let raw = comment.raw { return raw }
+        guard project.kind == .jira else {
+            throw RedmineError(message: "The comment's text was not read. Close the details and open them again.")
+        }
+        let jira = try jiraAccess(project: project, ref: ref, url: url)
+        let json = try await HTTP.getJSON("\(jira.base)/rest/api/2/issue/\(jira.key)/comment/\(pathPart(comment.id))",
+                                          headers: jira.headers) as? [String: Any]
+        guard let text = json?["body"] as? String else {
+            throw RedmineError(message: "Jira did not give the comment's text.")
+        }
+        return text
+    }
+
+    /// Replaces a comment's text in the tracker. `text` is in the tracker's own format.
+    static func editComment(project: Project, ref: String, url: String, id: String, text: String) async throws {
+        switch project.kind {
+        case .redmine:
+            try await redmineSetNotes(project: project, journal: id, notes: text)
+        case .jira:
+            let jira = try jiraAccess(project: project, ref: ref, url: url)
+            try await HTTP.send("PUT", "\(jira.base)/rest/api/2/issue/\(jira.key)/comment/\(pathPart(id))",
+                                headers: jira.headers, body: ["body": text])
+        case .github:
+            let gh = try githubAccess(project: project, url: url)
+            try await HTTP.send("PATCH", "\(gh.api)/repos/\(gh.owner)/\(gh.repo)/issues/comments/\(pathPart(id))",
+                                headers: gh.headers, body: ["body": text])
+        case .other:
+            throw RedmineError(message: "This space's tracker has no integration.")
+        }
+    }
+
+    /// Deletes a comment in the tracker, for everyone.
+    static func deleteComment(project: Project, ref: String, url: String, id: String) async throws {
+        switch project.kind {
+        case .redmine:
+            // Redmine has no call that deletes a note: saving it empty removes it, and the
+            // journal with it when it recorded nothing else.
+            try await redmineSetNotes(project: project, journal: id, notes: "")
+        case .jira:
+            let jira = try jiraAccess(project: project, ref: ref, url: url)
+            try await HTTP.send("DELETE", "\(jira.base)/rest/api/2/issue/\(jira.key)/comment/\(pathPart(id))",
+                                headers: jira.headers)
+        case .github:
+            let gh = try githubAccess(project: project, url: url)
+            try await HTTP.send("DELETE", "\(gh.api)/repos/\(gh.owner)/\(gh.repo)/issues/comments/\(pathPart(id))",
+                                headers: gh.headers)
+        case .other:
+            throw RedmineError(message: "This space's tracker has no integration.")
+        }
+    }
+
+    private static func redmineSetNotes(project: Project, journal: String, notes: String) async throws {
+        guard let id = Int(journal), let client = RedmineClient(project: project) else { throw missingCredentials }
+        do {
+            try await HTTP.send("PUT", "\(client.baseURL)/journals/\(id).json",
+                                headers: ["X-Redmine-API-Key": client.apiKey],
+                                body: ["journal": ["notes": notes]])
+        } catch {
+            // Older versions have no such call and answer in several ways, so the hint goes on all.
+            throw RedmineError(message: "\(error.localizedDescription) Redmine changes comments through its API from version 5.0 on, and only where you may edit your own notes.")
+        }
+    }
+
+    /// A comment id is the tracker's own, but it still goes into a path.
+    private static func pathPart(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    }
+
     // MARK: Redmine
 
     private static func redmineOptions(project: Project, ref: String) async throws -> TicketOptions {
@@ -217,7 +291,7 @@ extension TicketFetcher {
                           usesNames: user.isEmpty)
     }
 
-    private static func jiraPerson(_ row: [String: Any]) -> TrackerChoice? {
+    static func jiraPerson(_ row: [String: Any]) -> TrackerChoice? {
         let name = (row["displayName"] as? String) ?? (row["name"] as? String) ?? ""
         if let account = row["accountId"] as? String { return TrackerChoice(id: "accountId:\(account)", name: name) }
         if let login = row["name"] as? String { return TrackerChoice(id: "name:\(login)", name: name) }
