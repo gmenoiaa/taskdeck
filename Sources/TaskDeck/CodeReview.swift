@@ -234,7 +234,7 @@ struct CodeReviewView: View {
                     if let promptProblem {
                         Text(promptProblem).font(.caption).foregroundStyle(.red)
                     }
-                    Text("It comes from the space's code review message, or the one in Settings, Agents. The pull request itself was written by somebody else, and the agent can run commands in the checkout.")
+                    Text("It comes from the space's code review message, or the one in Settings, Review. The pull request itself was written by somebody else, and the agent can run commands in the checkout.")
                         .font(.caption).foregroundStyle(.secondary)
                     if !isRemote { RunnerNotes.Send(runner: runner) }
                 }

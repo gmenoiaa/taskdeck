@@ -193,7 +193,7 @@ struct ProjectEditor: View {
                                                                   set: { project.reviewDetail = $0 == .status ? nil : $0.rawValue })) {
                             ForEach(ReviewDetail.allCases) { Text($0.label).tag($0) }
                         }
-                        Text(project.review.hint + " One Claude login reviews every space (Settings, Agents), so this is what that login gets to see of this space.")
+                        Text(project.review.hint + " One Claude login reviews every space (Settings, Review), so this is what that login gets to see of this space.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Section("First message to the agent") {
@@ -209,7 +209,7 @@ struct ProjectEditor: View {
                         TextEditor(text: Binding(get: { project.codeReviewPrompt ?? "" }, set: { project.codeReviewPrompt = $0 }))
                             .font(.callout.monospaced())
                             .frame(minHeight: 70)
-                        Text("Leave empty for the one in Settings, Agents. It is used when a pull request is reviewed in this space (Tasks, Review a Pull Request). " + CodeReview.placeholderHelp)
+                        Text("Leave empty for the one in Settings, Review. It is used when a pull request is reviewed in this space (Tasks, Review a Pull Request). " + CodeReview.placeholderHelp)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
