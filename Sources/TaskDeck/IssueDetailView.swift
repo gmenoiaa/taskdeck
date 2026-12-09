@@ -207,15 +207,33 @@ struct IssueDetailView: View {
                     .disabled(loading)
                     .help("Start an agent on this \(isLocal ? "task" : "ticket") in a new \(store.runner(for: project).label) worktree")
                 }
-                if canCreateTicket, let project {
-                    Button("Create in \(project.kind.label)…") { creatingTicket = true }
+                // What is used now and then is in one menu, so the bar keeps to the everyday buttons.
+                Menu {
+                    Button { editing = task } label: { Label("Edit…", systemImage: "pencil") }
+                    if canCreateTicket, let project {
+                        Button { creatingTicket = true } label: {
+                            Label("Create in \(project.kind.label)…", systemImage: "plus.square")
+                        }
                         .disabled(task?.title.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
-                        .help("Creates the task's ticket in \(project.kind.label) from its title and description.")
+                    }
+                    if let link = task.flatMap({ URL(string: $0.url) }), link.scheme != nil {
+                        Divider()
+                        Button { Browser.open(link, space: project) } label: { Label("Open in Browser", systemImage: "safari") }
+                        Button { copyLink(link) } label: { Label("Copy Link", systemImage: "link") }
+                    }
+                    Divider()
+                    if task?.archived == true {
+                        Button { store.unarchive(taskId) } label: { Label("Restore to Board", systemImage: "tray.and.arrow.up") }
+                    } else {
+                        // Off the board, so there is no card left to come back to from here.
+                        Button { store.archive(task: taskId); dismiss() } label: { Label("Archive", systemImage: "archivebox") }
+                    }
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete…", systemImage: "trash") }
+                } label: {
+                    Label("More", systemImage: "ellipsis")
                 }
-                Button { editing = task } label: { Label("Edit", systemImage: "pencil") }
-                    .help("Change the task's title, space, ticket or time")
-                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete…", systemImage: "trash") }
-                    .help("Delete the task from the board. The ticket in the tracker is not touched.")
+                .menuStyle(.button).menuIndicator(.hidden).fixedSize()
+                .help("Edit, archive or delete the task. Deleting leaves the ticket in the tracker as it is.")
                 Spacer()
                 if isRedmine, !isLocal {
                     Button("Log time…") { showLog = true }
