@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// App-wide settings (TaskDeck → Settings…, ⌘,): general options, notifications, board columns, spaces, agents and AI.
+/// App-wide settings (TaskDeck → Settings…, ⌘,): general options, timers, notifications, board columns, spaces, agents, reviews and AI.
 struct SettingsView: View {
     @AppStorage("settingsTab") private var tab = "projects"
 
@@ -10,6 +10,9 @@ struct SettingsView: View {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag("general")
+            TimerSettings()
+                .tabItem { Label("Timers", systemImage: "timer") }
+                .tag("timers")
             NotificationSettingsTab()
                 .tabItem { Label("Notifications", systemImage: "bell") }
                 .tag("notifications")
@@ -23,6 +26,9 @@ struct SettingsView: View {
             AgentSettings()
                 .tabItem { Label("Agents", systemImage: "terminal") }
                 .tag("agents")
+            ReviewSettings()
+                .tabItem { Label("Review", systemImage: "checklist") }
+                .tag("review")
             AISettings()
                 .tabItem { Label("AI", systemImage: "sparkles") }
                 .tag("ai")
@@ -105,7 +111,28 @@ private struct BoardSettings: View {
     }
 }
 
+/// What is about this Mac and the app itself. Nothing here is saved in the data file.
 private struct GeneralSettings: View {
+    var body: some View {
+        Form {
+            KeepAwakeSection()
+            UpdateSection()
+            Section("Data") {
+                LabeledContent("Tasks and tracked time") {
+                    Button("Show data file in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([AppStore.dataURL])
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// How timers behave, and the reminder about working with none running.
+private struct TimerSettings: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
@@ -142,15 +169,6 @@ private struct GeneralSettings: View {
                 Text("A notification, and a marked clock in the menu bar, when you have been using the Mac that long with nothing tracked. Five minutes without touching it, a locked screen or sleep count as being away. Also when you answer a session and its task has no timer running, at most every half hour for a task.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Data") {
-                LabeledContent("Tasks and tracked time") {
-                    Button("Show data file in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([AppStore.dataURL])
-                    }
-                }
-            }
-            KeepAwakeSection()
-            UpdateSection()
         }
         .formStyle(.grouped)
         .frame(width: 560)
@@ -297,7 +315,7 @@ private struct NotificationSettingsTab: View {
                         ForEach(1...6, id: \.self) { Text($0 == 1 ? "1 hour" : "\($0) hours").tag($0) }
                     }
                 }
-                Text("The reminder about working with no timer is in General.")
+                Text("The reminder about working with no timer is in Timers.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Daily standup") {
@@ -419,6 +437,26 @@ private struct AgentSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+        }
+        .formStyle(.grouped)
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: store.agentQueueLimit) { store.save() }
+        .onChange(of: store.agentQueueSkipPermissions) { store.save() }
+        .onChange(of: store.agentQueueAskClaude) { store.save() }
+        .onChange(of: store.sessionRunner) { store.save() }
+        .onChange(of: store.sessionAgent) { store.save() }
+    }
+}
+
+/// The two kinds of review: the session that reviews a pull request, and the review of open tasks
+/// in the overview.
+private struct ReviewSettings: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        Form {
             Section("Code review sessions") {
                 TextEditor(text: $store.codeReviewPrompt)
                     .font(.callout.monospaced())
@@ -453,12 +491,7 @@ private struct AgentSettings: View {
         .onChange(of: store.reviewHome) { store.save() }
         .onChange(of: store.reviewModel) { store.save() }
         .onChange(of: store.reviewWhenSessionStops) { store.save() }
-        .onChange(of: store.agentQueueLimit) { store.save() }
         .onChange(of: store.codeReviewPrompt) { store.save() }
-        .onChange(of: store.agentQueueSkipPermissions) { store.save() }
-        .onChange(of: store.agentQueueAskClaude) { store.save() }
-        .onChange(of: store.sessionRunner) { store.save() }
-        .onChange(of: store.sessionAgent) { store.save() }
     }
 }
 

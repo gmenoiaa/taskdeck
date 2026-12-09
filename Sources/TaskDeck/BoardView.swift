@@ -51,7 +51,6 @@ struct BoardView: View {
         let words = search.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return true }
         let text = [task.title, task.displayRef, task.ref, task.notesText, task.remoteStatus ?? "", task.remoteType ?? "",
-                    task.estimateGap != nil ? "no estimate" : "",
                     task.due.map { "due " + Due.label($0) + (Due.daysLeft($0) < 0 ? " overdue" : "") } ?? "",
                     task.remoteAssignee ?? "", store.project(task.projectId)?.name ?? "",
                     store.goal(task.goalId)?.name ?? ""]
@@ -70,7 +69,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         case .yourTurn: return session(.yourTurn)
         case .prOpen: return session(.prOpen) || task.pullRequestList.contains(where: \.isOpen)
         case .session: return !store.sessions(of: task).isEmpty
-        case .noEstimate: return task.estimateGap != nil
         // Finished work is not due any more, whatever its date says.
         case .due: return store.role(of: task.status) != .done && task.due.map { Due.daysLeft($0) <= 7 } == true
         }
@@ -433,19 +431,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     /// One timer shows its clock; several show how many. The task's name is in the tooltip and the
     /// popover: in the button it took too much of the toolbar.
     private var runningLabel: some View {
-        let running = store.runningTasks
-        let text = running.count == 1
-            ? Fmt.clock(running[0].currentStretch(now: store.now))
-            : "\(running.count) timers"
-        return HStack(spacing: 6) {
-            Image(systemName: "stopwatch.fill").font(.system(size: 13, weight: .semibold))
-            Text(text).monospacedDigit().fontWeight(.semibold)
-        }
-        .foregroundStyle(.white)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(running.count == 1
-            ? "Timer running on \(running[0].title): \(text)"
-            : "\(running.count) timers running")
+        RunningTimerLabel().environment(store)
     }
 
     private var runningList: some View {
@@ -471,7 +457,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             Button { if filter == nil { showToday.toggle() } } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "clock")
-                    Text("Today: \(Fmt.short(store.trackedToday(now: store.now, project: filter)))").monospacedDigit()
+                    TodayTotal(project: filter)
                 }
                 .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
@@ -884,7 +870,7 @@ struct SessionBadges: View {
 
 /// The quick filters beside the search field.
 enum BoardFilter: String, CaseIterable, Identifiable {
-    case timer, working, monitoring, yourTurn, prOpen, session, noEstimate, due
+    case timer, working, monitoring, yourTurn, prOpen, session, due
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -894,7 +880,6 @@ enum BoardFilter: String, CaseIterable, Identifiable {
         case .yourTurn: return "Your turn"
         case .prOpen: return "Pull request open"
         case .session: return "Has an agent session"
-        case .noEstimate: return "No estimate"
         case .due: return "Due within a week or overdue"
         }
     }
@@ -1559,20 +1544,6 @@ struct TaskCard: View {
                 .buttonStyle(.plain)
                 .help(Reminders.help(task) + " — click to change")
         }
-        // Not on finished work: an estimate nobody set no longer needs setting.
-        if let gap = task.estimateGap, store.role(of: task.status) != .done {
-            HStack(spacing: 3) {
-                Image(systemName: "hourglass").font(.system(size: 9, weight: .bold))
-                Text(gap == "Estimate" ? "No estimate" : gap == "Dev estimate" ? "No dev estimate" : "No estimates")
-                    .font(.caption.weight(.medium))
-            }
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .foregroundStyle(Color.orange)
-            .background(Color.orange.opacity(0.15), in: Capsule())
-            .help("\(gap) not set in Redmine. Set it in the ticket details.")
-        }
         if let goal = store.goal(task.goalId) {
             Button { onGoal(goal.id) } label: { GoalChip(goal: goal) }
                 .buttonStyle(.plain)
@@ -1611,7 +1582,7 @@ struct TaskCard: View {
                         // The clock sits in the button that stops it. It counts this sitting only; the
                         // task's whole time is in the top row.
                         HStack(spacing: 4) {
-                            Text(Fmt.clock(task.currentStretch(now: store.now)))
+                            StretchClock(task: task)
                                 .font(.caption.weight(.semibold)).monospacedDigit()
                             Image(systemName: "pause.fill").font(.system(size: 9, weight: .bold))
                         }
@@ -1685,15 +1656,7 @@ struct TaskCard: View {
             Spacer(minLength: 0)
             // The task's whole time lives here, apart from the pills below. While a timer runs it
             // shows only with earlier time: otherwise the clock below already is the total.
-            if showTotal, running ? task.total(now: store.now) - task.currentStretch(now: store.now) >= 60
-                                  : task.total(now: Date()) >= 60 {
-                Text(Fmt.short(task.total(now: running ? store.now : Date())))
-                    .font(.caption).monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .help("All time tracked on this task, this sitting included")
-            }
+            if showTotal { TaskTotal(task: task, running: running) }
             if let status = task.remoteStatus, !status.isEmpty {
                 // The one thing in this row that may be cut short; the rest keeps its width.
                 Text(status.prefix(1).uppercased() + status.dropFirst())
@@ -1893,6 +1856,72 @@ struct TaskCard: View {
 
 /// Popover of the toolbar's "Today" total: time tracked today, per space.
 /// The running timers, in the popover of the toolbar's timer button: each can be stopped or opened.
+// The board's texts that follow `store.now`, which changes every second, each in a view of its own. Read in
+// `BoardView` or `TaskCard` it redrew every card each second, and a card that is redrawn builds
+// its right-click menu again, which closes the submenu that was open.
+
+/// The toolbar button's text: one timer shows its clock, several show how many.
+private struct RunningTimerLabel: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let running = store.runningTasks
+        let text = running.count == 1
+            ? Fmt.clock(running[0].currentStretch(now: store.now))
+            : "\(running.count) timers"
+        HStack(spacing: 6) {
+            Image(systemName: "stopwatch.fill").font(.system(size: 13, weight: .semibold))
+            Text(text).monospacedDigit().fontWeight(.semibold)
+        }
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(running.count == 1
+            ? "Timer running on \(running[0].title): \(text)"
+            : "\(running.count) timers running")
+    }
+}
+
+/// Today's tracked time in the status bar, for one space or all of them.
+private struct TodayTotal: View {
+    @Environment(AppStore.self) private var store
+    let project: UUID?
+
+    var body: some View {
+        Text("Today: \(Fmt.short(store.trackedToday(now: store.now, project: project)))").monospacedDigit()
+    }
+}
+
+/// A running timer's clock for this sitting.
+private struct StretchClock: View {
+    @Environment(AppStore.self) private var store
+    let task: TaskItem
+
+    var body: some View {
+        Text(Fmt.clock(task.currentStretch(now: store.now)))
+    }
+}
+
+/// A task's whole time in the card's top row. While a timer runs it shows only with earlier
+/// time: otherwise the card's clock already is the total.
+private struct TaskTotal: View {
+    @Environment(AppStore.self) private var store
+    let task: TaskItem
+    let running: Bool
+
+    var body: some View {
+        // A stopped task's total does not move, so it does not follow the clock.
+        let now = running ? store.now : Date()
+        if task.total(now: now) - (running ? task.currentStretch(now: now) : 0) >= 60 {
+            Text(Fmt.short(task.total(now: now)))
+                .font(.caption).monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .help("All time tracked on this task, this sitting included")
+        }
+    }
+}
+
 struct RunningTimers: View {
     @Environment(AppStore.self) private var store
     let onOpen: (TaskItem) -> Void

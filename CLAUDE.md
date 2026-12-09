@@ -129,6 +129,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   chip ("+2 merged") that opens the PRs tab (`TaskItem.cardPullRequests`, `PullRequestBadges`).
   Where one must stand for the task (menu bar, "Open pull request"), it is the newest open one,
   else the newest (`headlinePullRequest`): a merged one never hides one that still waits.
+- `store.now` changes every second. On the board it is read only in small views of their own
+  (`StretchClock`, `TaskTotal`, `TodayTotal`, `RunningTimerLabel`), never in `BoardView` or
+  `TaskCard`: a card redrawn each second builds its right-click menu again, which closes the
+  submenu that was open.
 - A card's timer is the last view of the pills' `FlowLayout` (`pinsLast`), pinned to the bottom
   trailing corner, so the pills use the whole width and only their last line makes room for it.
 - In the details sheet the header is the space, ticket and title only. What the tracker says is
