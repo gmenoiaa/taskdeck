@@ -48,6 +48,11 @@ final class ClaudeDesktopRunnerTests: XCTestCase {
         XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "waiting"]).kind, .yourTurn)
         XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "busy"]).kind, .working)
         XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "idle"]).kind, .idle)
+        // A background session: its turn's state beside the process's.
+        XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "busy", "state": "working"]).kind, .working)
+        XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "busy", "state": "done"]).kind, .monitoring)
+        XCTAssertEqual(ClaudeCodeRunner.status(of: ["state": "done"]).kind, .idle)
+        XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "busy", "state": "blocked"]).kind, .yourTurn)
     }
 
     func testWorktreeIdsAreItsOwn() {

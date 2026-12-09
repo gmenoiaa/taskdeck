@@ -163,7 +163,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
 - A session whose turn ended with a shell or a monitor still running is `monitoring`, not
   `working` (Orca's `workingMode`; `SessionStatus.isBusy` is either). Like a working one it holds
   its queue slot, cannot be removed and tells nothing when it gets there; like a stopped one its
-  transcript, last answer and pull request are read. Only Orca reports it so far.
+  transcript, last answer and pull request are read. Orca reports it, and so does
+  `ClaudeCodeRunner` for a background session: `state` no longer "working" while `status` is
+  still "busy" (it cannot say what is running). A Claude app session has no `state`, so it stays
+  `working`.
 - A pull request's banner (conflict, failed checks, a review or comment) carries a button that
   sends its session a message (`PullRequestAsk.swift`, `SessionRunner.send`, capability
   `message`); the task's pull request list offers the same. Only Orca takes messages so far, and
