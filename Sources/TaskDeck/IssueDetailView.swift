@@ -72,8 +72,6 @@ struct IssueDetailView: View {
     private var myHours: Double { myEntries.reduce(0) { $0 + $1.hours } }
     private var sessionCount: Int { task.map { store.sessions(of: $0).count } ?? 0 }
     private var pullRequestCount: Int { task?.pullRequestList.count ?? 0 }
-    /// With sessions and none yet, the tab is where one is added by its link.
-    private var showsPullRequests: Bool { pullRequestCount > 0 || sessionCount > 0 }
     private var comments: [TicketDetail.Comment] {
         (detail?.comments ?? []).filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
@@ -86,13 +84,12 @@ struct IssueDetailView: View {
                 Text(isLocal ? "Description" : "Ticket").tag(Tab.ticket)
                 // Comments live on the ticket.
                 if !isLocal { Text(detail == nil ? "Comments" : "Comments (\(comments.count))").tag(Tab.comments) }
-                // Only there when the task has sessions.
-                if sessionCount > 0 { Text("Sessions (\(sessionCount))").tag(Tab.sessions) }
+                // Always there, with or without a ticket, so every task's sheet has the same tabs
+                // in the same places; an empty one says how it gets filled.
+                Text(sessionCount > 0 ? "Sessions (\(sessionCount))" : "Sessions").tag(Tab.sessions)
                 // "PRs": a segmented control gives every tab the width of its longest label, and
                 // six tabs of "Pull requests (2)" are wider than the sheet.
-                if showsPullRequests {
-                    Text(pullRequestCount > 0 ? "PRs (\(pullRequestCount))" : "PRs").tag(Tab.pullRequests)
-                }
+                Text(pullRequestCount > 0 ? "PRs (\(pullRequestCount))" : "PRs").tag(Tab.pullRequests)
                 Text("Time").tag(Tab.time)
                 Text("Notes").tag(Tab.notes)
             }
@@ -235,7 +232,8 @@ struct IssueDetailView: View {
                 .menuStyle(.button).menuIndicator(.hidden).fixedSize()
                 .help("Edit, archive or delete the task. Deleting leaves the ticket in the tracker as it is.")
                 Spacer()
-                if isRedmine, !isLocal {
+                // Without a ticket too: the sheet shows what waits and offers to create the ticket.
+                if isRedmine {
                     Button("Log time…") { showLog = true }
                 }
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -251,10 +249,7 @@ struct IssueDetailView: View {
     /// a letter for each button at the bottom.
     private func key(_ event: NSEvent, _: Bool) -> Bool {
         guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, !showEstimates else { return false }
-        var tabs: [Tab] = isLocal ? [.ticket] : [.ticket, .comments]
-        if sessionCount > 0 { tabs.append(.sessions) }
-        if showsPullRequests { tabs.append(.pullRequests) }
-        tabs += [.time, .notes]
+        let tabs: [Tab] = (isLocal ? [.ticket] : [.ticket, .comments]) + [.sessions, .pullRequests, .time, .notes]
         let at = tabs.firstIndex(of: tab) ?? 0
         switch event.keyCode {
         // Tab walks the tabs and comes round again; with Shift, backwards.
@@ -277,7 +272,7 @@ struct IssueDetailView: View {
             guard Runners.anyAvailable, !loading else { return false }
             showSession = true
         case "l":
-            guard isRedmine, !isLocal else { return false }
+            guard isRedmine else { return false }
             showLog = true
         case "x":
             guard !explaining, detail != nil, !isLocal else { return false }
@@ -348,13 +343,6 @@ struct IssueDetailView: View {
             Text("Its tracked time is deleted too. The ticket in \(project?.kind.label ?? "the tracker") stays as it is. This cannot be undone.")
         }
         // Deleted from the editor opened here: there is nothing left to show.
-        // The last session was removed while its tab was open.
-        .onChange(of: sessionCount) { _, count in
-            if count == 0, tab == .sessions { tab = .ticket }
-        }
-        .onChange(of: showsPullRequests) { _, shown in
-            if !shown, tab == .pullRequests { tab = .ticket }
-        }
         // Its ticket was created, or taken away in the editor.
         .onChange(of: isLocal) { _, local in
             if local {
@@ -1109,7 +1097,8 @@ struct IssueDetailView: View {
     private var timeSection: some View {
         section("Time tracked here — \(Fmt.short(task?.total(now: store.now) ?? 0))") {
             TimeEntriesList(taskId: taskId)
-            Text("Each stop of the timer adds an entry. Change the start time if you forgot to start the timer.")
+            AddTimeRow(taskId: taskId)
+            Text("Each stop of the timer adds an entry. Add time for work done with no timer running; it stays in TaskDeck until you log it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

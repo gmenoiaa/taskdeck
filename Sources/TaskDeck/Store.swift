@@ -1006,6 +1006,16 @@ final class AppStore {
         save()
     }
 
+    /// Adds a finished stretch typed in by hand. It is an entry like the timer's: it counts in
+    /// the totals and waits to be logged.
+    func addEntry(task id: UUID, _ entry: TimeEntry) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }), entry.end != nil else { return }
+        tasks[i].entries.append(entry)
+        now = Date()
+        updateDockBadge()
+        save()
+    }
+
     func deleteEntry(task id: UUID, entry entryId: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
         tasks[i].entries.removeAll { $0.id == entryId }
