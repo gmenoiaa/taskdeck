@@ -335,6 +335,22 @@ struct TaskItem: Identifiable, Codable, Hashable {
     var pullRequestList: [TaskPullRequest] {
         (pullRequests ?? []).filter { $0.hidden != true }.sorted { $0.openedAt > $1.openedAt }
     }
+    /// The one pull request that stands for the task where there is room for one only: the newest
+    /// still open, else the newest. A merged one must not hide another that still waits.
+    var headlinePullRequest: TaskPullRequest? {
+        let list = pullRequestList
+        return list.first(where: \.isOpen) ?? list.first
+    }
+    /// What a card shows of the task's pull requests: every open one, up to `cardPullRequestLimit`,
+    /// since those are still acted on; with none open, the newest. `rest` are the others, which
+    /// the card only counts.
+    var cardPullRequests: (shown: [TaskPullRequest], rest: [TaskPullRequest]) {
+        let list = pullRequestList
+        let open = list.filter(\.isOpen)
+        let shown = open.isEmpty ? Array(list.prefix(1)) : Array(open.prefix(Self.cardPullRequestLimit))
+        return (shown, list.filter { pr in !shown.contains { $0.id == pr.id } })
+    }
+    static let cardPullRequestLimit = 3
     /// The Orca repository chosen for this task when the queue could not tell which one it is about.
     var queueRepoId: String?
     /// Why the agent queue is not starting this task: `needsRepository`, or the error it met.
@@ -676,6 +692,14 @@ struct TaskPullRequest: Identifiable, Codable, Hashable {
         if checks == "failing" { reasons.append("checks failed") }
         if conflict == true { reasons.append("merge conflict") }
         return reasons.isEmpty ? nil : reasons.joined(separator: ", ")
+    }
+
+    /// The words for the pull requests a card only counts: "+2 merged" when they all ended the
+    /// same way, else "+2 more".
+    static func countLabel(_ rest: [TaskPullRequest]) -> String {
+        let states = Set(rest.map { $0.state ?? "" })
+        let word = states == ["merged"] ? "merged" : states == ["closed"] ? "closed" : "more"
+        return "+\(rest.count) \(word)"
     }
 
     /// "PR #12", "Draft PR #12", "Merged #12", "Closed #12".

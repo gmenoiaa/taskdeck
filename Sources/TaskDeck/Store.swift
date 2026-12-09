@@ -1258,7 +1258,7 @@ final class AppStore {
     }
 
     /// The pull request a card shows: the newest one.
-    func latestPullRequest(of task: TaskItem) -> TaskPullRequest? { task.pullRequestList.first }
+    func headlinePullRequest(of task: TaskItem) -> TaskPullRequest? { task.headlinePullRequest }
 
     /// Adds a pull request to a task by its address on GitHub, and asks GitHub about it. False
     /// when the text is not a pull request's address.

@@ -9,6 +9,8 @@ struct BoardView: View {
     @State private var editing: TaskItem?
     @State private var logging: TaskItem?
     @State private var details: TaskItem?
+    /// The details open on the pull requests: set by a card's "+2 merged", cleared when they close.
+    @State private var detailsOnPullRequests = false
     @State private var showImport = false
     @State private var showArchive = false
     @State private var showToday = false
@@ -582,6 +584,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                                     onEdit: { editing = $0 },
                                     onLog: { logging = $0 },
                                     onDetails: { details = $0 },
+                                    onPullRequests: { detailsOnPullRequests = true; details = $0 },
                                     onShowArchive: { showArchive = true },
                                     onGoal: openGoal
                                 )
@@ -734,8 +737,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         .sheet(item: $logging) { task in
             LogTimeView(taskId: task.id).environment(store)
         }
-        .sheet(item: $details) { task in
-            IssueDetailView(taskId: task.id).environment(store)
+        .sheet(item: $details, onDismiss: { detailsOnPullRequests = false }) { task in
+            IssueDetailView(taskId: task.id, tab: detailsOnPullRequests ? .pullRequests : .ticket).environment(store)
         }
         .sheet(isPresented: $showArchive) {
             ArchiveView().environment(store)
@@ -774,6 +777,43 @@ struct HostBadge: View {
     }
 }
 
+/// A task's pull requests as badges: one for each in `shown`, which opens it on GitHub, and one
+/// that only counts `rest` ("+2 merged"). A card lists every open one and counts the others, so a
+/// merged pull request never hides one that still waits and the card stays short.
+struct PullRequestBadges: View {
+    let shown: [TaskPullRequest]
+    var rest: [TaskPullRequest] = []
+    let space: Project?
+    var compact = false
+    var onRest: () -> Void = {}
+
+    var body: some View {
+        ForEach(shown, id: \.id) { pr in
+            if let page = pr.url {
+                Button { Browser.open(page, space: space) } label: {
+                    PullRequestBadge(pr, compact: compact).contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("\(pr.title ?? pr.label)\(pr.attention.map { " — \($0)" } ?? ""). Click to open it.")
+            }
+        }
+        if !rest.isEmpty {
+            Button(action: onRest) {
+                Text(TaskPullRequest.countLabel(rest))
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .foregroundStyle(.secondary)
+                    .background(Color.secondary.opacity(0.15), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("\(rest.count == 1 ? "1 more pull request" : "\(rest.count) more pull requests"): \(rest.map(\.label).joined(separator: ", ")). Click to see them all.")
+        }
+    }
+}
+
 /// A session's badges: its pull request, when it has one, and the session itself. Two badges so
 /// both stay one click away: the pull request opens on GitHub, the session in its runner.
 struct SessionBadges: View {
@@ -781,9 +821,12 @@ struct SessionBadges: View {
     let status: SessionStatus?
     let space: Project?
     let count: Int
-    /// The task's newest pull request, where the badges stand for the whole task (a card): shown
-    /// instead of the session's own, which may be an older one or none.
-    var pullRequest: TaskPullRequest?
+    /// The task's pull requests to show, where the badges stand for the whole task (a card):
+    /// shown instead of the session's own, which may be an older one or none.
+    var pullRequests: [TaskPullRequest] = []
+    /// The task's other pull requests, which get one badge that counts them.
+    var otherPullRequests: [TaskPullRequest] = []
+    var onOtherPullRequests: () -> Void = {}
     var compact = false
     /// Hands the two badges to the parent one by one, so a `FlowLayout` can put the second on
     /// its own line. As one unit they were wider than a narrow card and pushed it out of its lane.
@@ -796,12 +839,9 @@ struct SessionBadges: View {
 
     @ViewBuilder
     private var badges: some View {
-        if let pullRequest, let page = pullRequest.url {
-            Button { Browser.open(page, space: space) } label: {
-                PullRequestBadge(pullRequest, compact: compact).contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .help("\(pullRequest.title ?? pullRequest.label)\(pullRequest.attention.map { " — \($0)" } ?? ""). Click to open it.")
+        if !pullRequests.isEmpty {
+            PullRequestBadges(shown: pullRequests, rest: otherPullRequests, space: space, compact: compact,
+                              onRest: onOtherPullRequests)
         } else if let status, let pr = status.prURL {
             Button { Browser.open(pr, space: space) } label: {
                 PullRequestBadge(status: status, compact: compact).contentShape(Capsule())
@@ -820,7 +860,7 @@ struct SessionBadges: View {
             }
             let help = "Agent session “\(session.name)” in \(session.repoName) runs on \(mac). \(status?.isAboutPullRequest == true ? "" : status?.detail ?? "") \(opens)"
             Button { Task { await Runners.reveal(session) } } label: {
-                SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil)
+                SessionBadge(status: status, count: count, compact: compact, agentOnly: !pullRequests.isEmpty || status?.prURL != nil)
                     .fixedSize()
                     .contentShape(Capsule())
             }
@@ -832,7 +872,7 @@ struct SessionBadges: View {
                 .help(help)
         } else {
             Button { Task { await Runners.reveal(session) } } label: {
-                SessionBadge(status: status, count: count, compact: compact, agentOnly: pullRequest != nil || status?.prURL != nil)
+                SessionBadge(status: status, count: count, compact: compact, agentOnly: !pullRequests.isEmpty || status?.prURL != nil)
                     .fixedSize()
                     .contentShape(Capsule())
             }
@@ -1343,6 +1383,7 @@ struct ColumnView: View {
     let onEdit: (TaskItem) -> Void
     let onLog: (TaskItem) -> Void
     let onDetails: (TaskItem) -> Void
+    var onPullRequests: (TaskItem) -> Void = { _ in }
     let onShowArchive: () -> Void
     var onGoal: (UUID) -> Void = { _ in }
     @State private var targeted = false
@@ -1382,7 +1423,7 @@ struct ColumnView: View {
                     ForEach(tasks) { task in
                         TaskCard(task: task, selected: selected == task.id, onSelect: { onSelect(task) },
                                  onEdit: { onEdit(task) }, onLog: { onLog(task) }, onDetails: { onDetails(task) },
-                                 onGoal: onGoal)
+                                 onPullRequests: { onPullRequests(task) }, onGoal: onGoal)
                             // A line in the gap above the card shows where the dragged one lands.
                             .overlay(alignment: .top) {
                                 if dropAbove == task.id {
@@ -1429,7 +1470,7 @@ struct ColumnView: View {
                         ForEach(archived) { task in
                             TaskCard(task: task, selected: selected == task.id, onSelect: { onSelect(task) },
                                      onEdit: { onEdit(task) }, onLog: { onLog(task) }, onDetails: { onDetails(task) },
-                                     onGoal: onGoal)
+                                     onPullRequests: { onPullRequests(task) }, onGoal: onGoal)
                         }
                     }
                 }
@@ -1472,6 +1513,8 @@ struct TaskCard: View {
     let onEdit: () -> Void
     let onLog: () -> Void
     let onDetails: () -> Void
+    /// Opens the details on the pull requests, for the ones the card only counts.
+    var onPullRequests: () -> Void = {}
     /// Opens the task's goal in the Goals tab.
     var onGoal: (UUID) -> Void = { _ in }
     @State private var hovering = false
@@ -1541,25 +1584,24 @@ struct TaskCard: View {
         if task.startRequest != nil {
             StartRequestBadge(task: task)
         }
+        let pullRequests = task.cardPullRequests
         if let session = store.headlineSession(of: task) {
             SessionBadges(session: session, status: store.status(of: session), space: project,
-                          count: store.sessions(of: task).count, pullRequest: store.latestPullRequest(of: task), wraps: true)
-        } else if let pr = store.latestPullRequest(of: task), let page = pr.url {
-            // A pull request added by its link, or one whose sessions were all taken off the list.
-            Button { Browser.open(page, space: project) } label: { PullRequestBadge(pr).contentShape(Capsule()) }
-                .buttonStyle(.plain)
-                .help("\(pr.title ?? pr.label)\(pr.attention.map { " — \($0)" } ?? ""). Click to open it.")
+                          count: store.sessions(of: task).count, pullRequests: pullRequests.shown,
+                          otherPullRequests: pullRequests.rest, onOtherPullRequests: onPullRequests, wraps: true)
+        } else {
+            // Pull requests added by their link, or whose sessions were all taken off the list.
+            PullRequestBadges(shown: pullRequests.shown, rest: pullRequests.rest, space: project, onRest: onPullRequests)
         }
     }
 
     /// Pills only: what needs doing on the left, the timer on the right. The pills always show in
     /// words and go onto more lines when the lane is narrow; icons alone did not say enough.
     private func footer(project: Project?, running: Bool) -> some View {
-        HStack(alignment: .bottom, spacing: 6) {
-            // All the width the timer leaves. Without the frame the row would share it with the
-            // timer's side and wrap the pills at half the card.
-            FlowLayout(spacing: 6, lineSpacing: 5) { pills(project: project) }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        // The timer is the flow's last view, pinned to the corner: the pills take the card's whole
+        // width and only their last line makes room for it.
+        FlowLayout(spacing: 6, lineSpacing: 5, pinsLast: !task.archived) {
+            pills(project: project)
             // An archived task has no card on the board to stop a timer from, so none starts here.
             if !task.archived {
                 Button {
@@ -1778,7 +1820,7 @@ struct TaskCard: View {
             if let session = store.headlineSession(of: task), Runners.of(session)?.capabilities.contains(.reveal) == true {
                 Button("Open session in \(Runners.label(of: session))") { Task { await Runners.reveal(session) } }
             }
-            if let pr = store.latestPullRequest(of: task)?.url
+            if let pr = store.headlinePullRequest(of: task)?.url
                 ?? store.sessions(of: task).compactMap({ store.status(of: $0)?.prURL }).last {
                 Button("Open pull request in browser") { Browser.open(pr, space: project) }
             }
