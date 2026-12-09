@@ -38,14 +38,13 @@ struct StandupView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             HStack {
-                Button("Plain list") { write(plain: true) }
-                    .disabled(writing || space == nil)
-                    .help("Replace the text with a plain list of the same facts, without Claude")
                 Button(writing ? "Writing…" : "Write again") { write() }
                     .disabled(writing || space == nil)
                 Spacer()
                 Button("Done") { close() }.keyboardShortcut(.cancelAction)
-                Button(copied ? "Copied" : "Copy") { copy() }
+                Button { copy() } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
                     // Return belongs to the text; ⌘Return copies from anywhere in the sheet.
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(writing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -149,8 +148,8 @@ struct StandupView: View {
     }
 
     /// Reads the space's open tickets again, then writes the update: by Claude, or as a plain list
-    /// when asked for one or when there is no API key.
-    private func write(plain: Bool = false) {
+    /// when there is no API key.
+    private func write() {
         guard let space else { return }
         let period = since
         error = nil
@@ -169,7 +168,7 @@ struct StandupView: View {
                 : "\(result.failed) of \(result.total) tickets could not be read from \(space.kind.label), so their last saved copy is used."
             summarise()
             let facts = StandupFacts(space: store.project(spaceId) ?? space, since: period, store: store)
-            guard !plain, let key = Claude.apiKey() else {
+            guard let key = Claude.apiKey() else {
                 text = facts.plain
                 writtenFor = period
                 return
