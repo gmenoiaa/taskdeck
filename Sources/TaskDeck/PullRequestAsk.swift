@@ -3,7 +3,7 @@ import Foundation
 /// What a pull request's session can be asked to do about news on it, from the notification's
 /// button or the task's pull request list.
 enum PullRequestAsk: String, CaseIterable {
-    case conflict, checks, feedback
+    case conflict, checks, feedback, approved, merged
 
     /// The button's text.
     var button: String {
@@ -11,30 +11,59 @@ enum PullRequestAsk: String, CaseIterable {
         case .conflict: return "Ask Session to Resolve"
         case .checks: return "Ask Session to Fix"
         case .feedback: return "Ask Session to Check"
+        case .approved, .merged: return "Tell Session"
         }
     }
 
-    /// The message typed into the session. One line, and nothing from GitHub in it: a review's
-    /// text is somebody else's words, and the agent reads them from the pull request itself.
-    func message(slug: String, number: Int) -> String {
-        let page = "https://github.com/\(slug)/pull/\(number)"
+    /// The message sent unless the settings give another (`NotificationSettings.askMessages`).
+    /// `{number}` and `{url}` stand for the pull request's.
+    var template: String {
         switch self {
         case .conflict:
-            return "Pull request #\(number) (\(page)) has a merge conflict with its base branch. Resolve the conflict and push."
+            return "Pull request #{number} ({url}) has a merge conflict with its base branch. Resolve the conflict and push."
         case .checks:
-            return "Checks failed on pull request #\(number) (\(page)). Find out what failed, fix it and push."
+            return "Checks failed on pull request #{number} ({url}). Find out what failed, fix it and push."
         case .feedback:
-            return "There are new reviews or comments on pull request #\(number) (\(page)). Read them and check whether anything needs fixing."
+            return "There are new reviews or comments on pull request #{number} ({url}). Read them and check whether anything needs fixing."
+        case .approved:
+            return "Pull request #{number} ({url}) was approved. Check whether anything is left to do before it is merged. Do not merge it yourself."
+        case .merged:
+            return "Pull request #{number} ({url}) was merged. Finish anything that was waiting for the merge."
         }
     }
 
-    /// The asks that make sense for the pull request as GitHub last described it.
+    /// The message typed into the session: `custom` when it says anything, else `template`. One
+    /// line, and nothing from GitHub in it: a review's text is somebody else's words, and the
+    /// agent reads them from the pull request itself. A text of the user's that does not say
+    /// which pull request gets its address at the end, or the session could not tell.
+    func message(slug: String, number: Int, custom: String? = nil) -> String {
+        let page = "https://github.com/\(slug)/pull/\(number)"
+        let own = (custom ?? "").replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        var text = own.isEmpty ? template : own
+        if !text.contains("{url}"), !text.contains("{number}") { text += " Pull request: {url}" }
+        return text.replacingOccurrences(of: "{number}", with: String(number)).replacingOccurrences(of: "{url}", with: page)
+    }
+
+    /// What the banner says in place of its button once the message went by itself.
+    var sent: String {
+        switch self {
+        case .conflict: return "Its session was asked to resolve it."
+        case .checks: return "Its session was asked to fix them."
+        case .feedback: return "Its session was asked to check."
+        case .approved, .merged: return "Its session was told."
+        }
+    }
+
+    /// The asks that make sense for the pull request as GitHub last described it. Not `merged`:
+    /// that is told when it happens, and a merged pull request would offer it for ever.
     static func fitting(_ pr: TaskPullRequest) -> [PullRequestAsk] {
         guard pr.isOpen else { return [] }
         var asks: [PullRequestAsk] = []
         if pr.conflict == true { asks.append(.conflict) }
         if pr.checks == "failing" { asks.append(.checks) }
-        if pr.changesRequested == true || pr.approved == true || (pr.waiting ?? 0) > 0 { asks.append(.feedback) }
+        if pr.changesRequested == true || (pr.waiting ?? 0) > 0 { asks.append(.feedback) }
+        if pr.approved == true { asks.append(.approved) }
         return asks
     }
 }
@@ -49,6 +78,59 @@ extension AppStore {
         return able.count == 1 ? able[0] : nil
     }
 
+    /// How many messages a pull request's session gets by itself within `autoAskWindow`. Each
+    /// fix is a push, and each push can fail again: past this, somebody should look.
+    nonisolated static let autoAskLimit = 3
+    nonisolated static let autoAskWindow: TimeInterval = 2 * 3600
+
+    /// Why a message is not sent to a session by itself, or nil when it can be. `status` is the
+    /// session as just read, `earlier` when its pull request's session was last sent one this way.
+    nonisolated static func autoAskHeld(status: SessionStatus?, earlier: [Date], now: Date) -> String? {
+        guard let status else { return "Its session did not answer, so it was not asked." }
+        // Text typed at a permission prompt or a list of choices would pick an option.
+        if status.ask != nil || (!status.isBusy && !status.takesReply) {
+            return "Its session waits on an answer of yours, so it was not asked."
+        }
+        if earlier.filter({ now.timeIntervalSince($0) < autoAskWindow }).count >= autoAskLimit {
+            return "Its session was asked \(autoAskLimit) times already, so not again."
+        }
+        return nil
+    }
+
+    /// Tells news of a pull request its session could act on. With that ask set to go by itself
+    /// (`NotificationSettings.autoAsks`) the message is sent first and the banner says so; when
+    /// it could not be sent, or the setting is off, the banner carries the button instead.
+    /// `archive` is the task the banner offers to archive, which takes the button's place.
+    func tellPullRequest(_ ask: PullRequestAsk, _ pr: TaskPullRequest, _ task: TaskItem, title: String,
+                         subtitle: String? = nil, body: String, archive: UUID? = nil) {
+        let session = sessionToAsk(about: pr, task: task)
+        let button = session == nil ? nil : Notifier.Ask(ask: ask, task: task.id, pullRequest: pr.id)
+        let banners = notify.pullRequests
+        guard notify.autoAsks(ask), let session, let runner = Runners.of(session) else {
+            if banners { Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, link: pr.url, ask: button, archive: archive) }
+            return
+        }
+        let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
+        Task {
+            // Read again: what is known of the session may be minutes old.
+            await refreshSessionStatuses(force: true)
+            let now = Date()
+            var note = Self.autoAskHeld(status: status(of: session), earlier: autoAsked[pr.id] ?? [], now: now)
+            if note == nil {
+                do {
+                    try await runner.send(text, to: session)
+                    autoAsked[pr.id] = (autoAsked[pr.id] ?? []).filter { now.timeIntervalSince($0) < Self.autoAskWindow } + [now]
+                    await refreshSessionStatuses(force: true)
+                } catch {
+                    note = "Its session could not be asked: \(error.localizedDescription)"
+                }
+            }
+            guard banners else { return }
+            Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: "\(note ?? ask.sent) \(body)",
+                          link: pr.url, ask: note == nil ? nil : button, archive: archive)
+        }
+    }
+
     /// Sends the ask to the pull request's session. A failure is told in a banner: the button
     /// that started this may have been pressed with the app out of sight.
     func ask(_ ask: PullRequestAsk, pullRequest id: String, task taskId: UUID) {
@@ -59,7 +141,7 @@ extension AppStore {
                           body: "No session on this Mac can be asked about pull request #\(pr.number).", link: pr.url)
             return
         }
-        let text = ask.message(slug: pr.slug, number: pr.number)
+        let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
         Task {
             do {
                 try await runner.send(text, to: session)

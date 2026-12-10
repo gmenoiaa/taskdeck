@@ -33,6 +33,16 @@ struct NotificationSettings: Codable, Equatable {
     var autoStartInProgress = true
     /// Moving a card to another column asks whether its ticket's status should change too.
     var askStatusOnMove = true
+    /// News on a pull request is sent to its session without the banner's button being pressed:
+    /// failed checks, a merge conflict, a review or comment, an approval, a merge.
+    var autoAskChecks = false
+    var autoAskConflict = false
+    var autoAskFeedback = false
+    var autoAskApproved = false
+    var autoAskMerged = false
+    /// The user's own text for a message to a session, by `PullRequestAsk` name, sent by the
+    /// button and by itself alike. None, or an empty one, is `PullRequestAsk.template`.
+    var askMessages: [String: String] = [:]
     /// The banner's sound: empty for the macOS default, `none` for silence, otherwise the name
     /// of one of the system sounds bundled with the app ("Glass", "Submarine"…).
     var sound = ""
@@ -67,10 +77,27 @@ struct NotificationSettings: Codable, Equatable {
         noTimerWeekends = try c.decodeIfPresent(Bool.self, forKey: .noTimerWeekends) ?? false
         autoStartInProgress = try c.decodeIfPresent(Bool.self, forKey: .autoStartInProgress) ?? true
         askStatusOnMove = try c.decodeIfPresent(Bool.self, forKey: .askStatusOnMove) ?? true
+        autoAskChecks = try c.decodeIfPresent(Bool.self, forKey: .autoAskChecks) ?? false
+        autoAskConflict = try c.decodeIfPresent(Bool.self, forKey: .autoAskConflict) ?? false
+        autoAskFeedback = try c.decodeIfPresent(Bool.self, forKey: .autoAskFeedback) ?? false
+        autoAskApproved = try c.decodeIfPresent(Bool.self, forKey: .autoAskApproved) ?? false
+        autoAskMerged = try c.decodeIfPresent(Bool.self, forKey: .autoAskMerged) ?? false
+        askMessages = try c.decodeIfPresent([String: String].self, forKey: .askMessages) ?? [:]
         sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
         standup = try c.decodeIfPresent(Bool.self, forKey: .standup) ?? true
         reminders = try c.decodeIfPresent(Bool.self, forKey: .reminders) ?? true
         channels = try c.decodeIfPresent([String: ChannelSettings].self, forKey: .channels) ?? [:]
+    }
+
+    /// Whether this ask is sent to the session by itself.
+    func autoAsks(_ ask: PullRequestAsk) -> Bool {
+        switch ask {
+        case .checks: return autoAskChecks
+        case .conflict: return autoAskConflict
+        case .feedback: return autoAskFeedback
+        case .approved: return autoAskApproved
+        case .merged: return autoAskMerged
+        }
     }
 }
 
@@ -277,6 +304,8 @@ extension AppStore {
     /// Works out what is news in GitHub's answer about a pull request, marks it on `pr` as said,
     /// and sends it when `announce`. The first answer only takes note of what is already there,
     /// except an end: a pull request Orca reported as open and GitHub now says is merged is news.
+    /// News a session can act on goes through `tellPullRequest`, which sends it to the session
+    /// too when the settings say so, with or without banners.
     func noticePullRequest(_ report: GitHub.PullRequestReport, old: TaskPullRequest, new pr: inout TaskPullRequest,
                            task: TaskItem, announce: Bool) {
         let tell = announce && notify.pullRequests
@@ -285,7 +314,7 @@ extension AppStore {
         if let seen = old.feedbackSeenAt {
             let fresh = report.feedback.items.filter { $0.at > seen }
             if let newest = fresh.last {
-                if tell, let page = pr.url { announceFeedback(fresh, on: report.feedback, task: task, page: page, pr: pr) }
+                if announce, let page = pr.url { announceFeedback(fresh, on: report.feedback, task: task, page: page, pr: pr) }
                 pr.feedbackSeenAt = newest.at
             }
         } else {
@@ -293,12 +322,17 @@ extension AppStore {
         }
 
         if let state = pr.state, state == "merged" || state == "closed" {
-            if said.insert(state).inserted, tell, old.state == "open" {
+            if said.insert(state).inserted, announce, old.state == "open" {
                 // Archiving is offered once nothing else of the task is open.
                 let last = state == "merged" && !task.archived
                     && !task.pullRequestList.contains { $0.id != pr.id && $0.isOpen && $0.hidden != true }
-                Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) \(state == "merged" ? "merged" : "closed without merging")",
-                              body: label(task), link: pr.url, archive: last ? task.id : nil)
+                if state == "merged" {
+                    tellPullRequest(.merged, pr, task, title: "Pull request #\(pr.number) merged", body: label(task),
+                                    archive: last ? task.id : nil)
+                } else if tell {
+                    Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) closed without merging",
+                                  body: label(task), link: pr.url)
+                }
             }
         } else {
             // Reopened: its next end is news again.
@@ -309,28 +343,21 @@ extension AppStore {
         if pr.isOpen, let sha = pr.headSha {
             said = said.filter { !$0.contains(":") || $0.hasSuffix(":" + sha) }
             let first = old.checkedAt == nil
-            if pr.checks == "failing", said.insert("checks:" + sha).inserted, tell, !first {
-                Notifier.send(kind: .pullRequests, title: "Checks failed on pull request #\(pr.number)", body: label(task), link: pr.url,
-                              ask: pullRequestAsk(.checks, pr, task))
+            if pr.checks == "failing", said.insert("checks:" + sha).inserted, announce, !first {
+                tellPullRequest(.checks, pr, task, title: "Checks failed on pull request #\(pr.number)", body: label(task))
             }
-            if pr.conflict == true, said.insert("conflict:" + sha).inserted, tell, !first {
-                Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) has a merge conflict", body: label(task), link: pr.url,
-                              ask: pullRequestAsk(.conflict, pr, task))
+            if pr.conflict == true, said.insert("conflict:" + sha).inserted, announce, !first {
+                tellPullRequest(.conflict, pr, task, title: "Pull request #\(pr.number) has a merge conflict", body: label(task))
             }
         }
         pr.announced = said.isEmpty ? nil : said.sorted()
-    }
-
-    /// The button a pull request's banner carries; nil when no session here could take the message.
-    private func pullRequestAsk(_ ask: PullRequestAsk, _ pr: TaskPullRequest, _ task: TaskItem) -> Notifier.Ask? {
-        sessionToAsk(about: pr, task: task) == nil ? nil : Notifier.Ask(ask: ask, task: task.id, pullRequest: pr.id)
     }
 
     /// New reviews or comments on a session's pull request, in one banner: the weightiest first
     /// (changes asked for, then an approval, then a comment), with who wrote it and how it starts.
     func announceFeedback(_ fresh: [GitHub.PullRequestFeedback.Item], on feedback: GitHub.PullRequestFeedback,
                           task: TaskItem, page: URL, pr: TaskPullRequest? = nil) {
-        guard notify.pullRequests, !fresh.isEmpty else { return }
+        guard !fresh.isEmpty else { return }
         let lead = fresh.last { $0.kind == .changesRequested } ?? fresh.last { $0.kind == .approved } ?? fresh.last!
         let title: String
         switch lead.kind {
@@ -345,8 +372,13 @@ extension AppStore {
             .trimmingCharacters(in: .whitespaces)
         var body = text.isEmpty ? lead.author : "\(lead.author): \(text.count > 200 ? String(text.prefix(199)) + "…" : text)"
         if fresh.count > 1 { body += " (and \(fresh.count - 1) more)" }
-        Notifier.send(kind: .pullRequests, title: title, subtitle: label(task), body: body, link: page,
-                      ask: pr.flatMap { pullRequestAsk(.feedback, $0, task) })
+        guard let pr else {
+            if notify.pullRequests { Notifier.send(kind: .pullRequests, title: title, subtitle: label(task), body: body, link: page) }
+            return
+        }
+        // Approvals alone are their own news: there is nothing to read and fix.
+        tellPullRequest(fresh.contains { $0.kind != .approved } ? .feedback : .approved, pr, task,
+                        title: title, subtitle: label(task), body: body)
     }
 
     /// The two reminders about time: stopped time not logged at the end of the day, and a timer that

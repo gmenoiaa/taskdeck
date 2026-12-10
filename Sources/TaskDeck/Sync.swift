@@ -14,7 +14,10 @@ enum SyncSchema {
     // 6: moving a card asks about its ticket's status (`NotificationSettings.askStatusOnMove`), and
     //    a space remembers the status and the assignee picked for each column
     //    (`Project.columnStatuses`, `columnAssignees`, `askAssigneeOnMove`).
-    static let current = 6
+    // 7: news on a pull request can go to its session by itself
+    //    (`NotificationSettings.autoAskChecks`, `autoAskConflict`, `autoAskFeedback`,
+    //    `autoAskApproved`, `autoAskMerged`), in the user's own words (`askMessages`).
+    static let current = 7
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

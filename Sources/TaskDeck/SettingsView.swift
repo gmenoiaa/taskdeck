@@ -265,6 +265,24 @@ private struct ChannelSection: View {
     }
 }
 
+/// One kind of pull request news: whether its session is told by itself, and in which words.
+private struct AskSetting: View {
+    @Environment(AppStore.self) private var store
+    let ask: PullRequestAsk
+    let label: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(label, isOn: $isOn)
+        TextField("Message", text: Binding(
+            get: { store.notify.askMessages[ask.rawValue] ?? "" },
+            set: { store.notify.askMessages[ask.rawValue] = $0.isEmpty ? nil : $0 }),
+            prompt: Text(ask.template), axis: .vertical)
+            .lineLimit(1...4)
+            .labelsHidden()
+    }
+}
+
 private struct NotificationSettingsTab: View {
     @Environment(AppStore.self) private var store
     @State private var sent: [Notifier.Sent] = []
@@ -305,6 +323,17 @@ private struct NotificationSettingsTab: View {
                 Toggle("Agent sessions", isOn: $store.notify.sessions)
                     .help("When an agent stops and it is your turn, when it opens a pull request, and when the agent queue cannot start a task or needs you to pick a repository.")
                 Text("Tickets are checked every 15 minutes while the app is open. Agent sessions: when it is your turn, a pull request opens, or the queue needs you.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Ask the session without me") {
+                AskSetting(ask: .checks, label: "When checks fail", isOn: $store.notify.autoAskChecks)
+                AskSetting(ask: .conflict, label: "When a pull request gets a merge conflict", isOn: $store.notify.autoAskConflict)
+                AskSetting(ask: .feedback, label: "When someone asks for changes or comments", isOn: $store.notify.autoAskFeedback)
+                AskSetting(ask: .approved, label: "When a pull request is approved", isOn: $store.notify.autoAskApproved)
+                AskSetting(ask: .merged, label: "When a pull request is merged", isOn: $store.notify.autoAskMerged)
+                Text("Sends the pull request's session the message its banner's button would, as soon as the news arrives; the banner then says so. Only to a session on the Mac that watches the pull requests, and only where the runner takes messages (Orca). Not while the session waits on a question or a permission, and at most \(AppStore.autoAskLimit) times in two hours per pull request: then the banner has its button again. Works with the pull request notification above turned off too.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Each message can be written in your own words; the button sends the same text. {number} and {url} stand for the pull request's number and address, and the address is added at the end of a text that names neither. Left empty, the message shown in grey is sent.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Time") {
