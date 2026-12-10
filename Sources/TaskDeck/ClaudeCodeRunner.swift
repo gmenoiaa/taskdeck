@@ -239,7 +239,7 @@ struct ClaudeCodeRunner: SessionRunner {
         } catch {
             return
         }
-        _ = await MainActor.run { NSWorkspace.shared.open(file) }
+        await MainActor.run { TerminalApp.open(file) }
     }
 
     func screen(of tree: SessionWorktree, savedHandle: String?) async -> String? { nil }

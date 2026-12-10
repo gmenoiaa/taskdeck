@@ -413,6 +413,7 @@ private struct AgentSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            TerminalSection()
             Section("Agent queue") {
                 if !Runners.anyAvailable {
                     Text("Agent sessions need \(Runners.all.map(\.label).joined(separator: " or ")), which was not found on this Mac.").foregroundStyle(.secondary)
@@ -551,6 +552,28 @@ private struct AISettings: View {
         .onChange(of: store.claudeModel) { store.save() }
         .onChange(of: store.aiInstructions) { store.save() }
         .onChange(of: store.autoLogComment) { store.save() }
+    }
+}
+
+/// The terminal app sessions open in on this Mac.
+private struct TerminalSection: View {
+    @AppStorage(TerminalApp.key) private var chosen = ""
+
+    var body: some View {
+        let installed = TerminalApp.installed
+        Section("Terminal") {
+            Picker("Open sessions in", selection: $chosen) {
+                Text(TerminalApp.defaultName.map { "The macOS default (\($0))" } ?? "The macOS default").tag("")
+                ForEach(installed) { Text($0.name).tag($0.id) }
+                // A terminal chosen earlier and since removed keeps its row, so the menu shows
+                // what is saved; sessions open in the default until another is picked.
+                if !chosen.isEmpty, !installed.contains(where: { $0.id == chosen }) {
+                    Text("\(TerminalApp.known.first { $0.id == chosen }?.name ?? chosen) (not found)").tag(chosen)
+                }
+            }
+            Text("A Claude Code session, and a session on another Mac, open in this app. Only terminals that macOS says open a .command file are listed. A session that is already open is found again by its tab in Terminal and iTerm; any other terminal is only brought to the front. This setting is for this Mac only.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

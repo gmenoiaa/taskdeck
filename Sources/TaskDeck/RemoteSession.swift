@@ -120,7 +120,7 @@ extension AppStore {
             } catch {
                 return
             }
-            NSWorkspace.shared.open(file)
+            TerminalApp.open(file)
         }
     }
 
@@ -166,7 +166,7 @@ extension AppStore {
         } catch {
             return error.localizedDescription
         }
-        NSWorkspace.shared.open(file)
+        TerminalApp.open(file)
         return nil
     }
 }
