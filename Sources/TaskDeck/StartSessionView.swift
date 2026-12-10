@@ -715,14 +715,13 @@ struct GitHubAccountPicker: View {
 
 /// What the start sheets say about a runner that does less than the others.
 enum RunnerNotes {
-    /// For a runner that leaves sending the first message to the user.
+    /// For a runner whose sessions need somebody at this Mac to begin.
     struct Send: View {
         let runner: any SessionRunner
 
         var body: some View {
-            if !runner.capabilities.contains(.startsAlone) {
-                Text("\(runner.label) opens with this message typed in and asks you to confirm the folder. Nothing runs until you send it there. The folder is already a checkout of its own, so leave the app's worktree option off.")
-                    .font(.caption).foregroundStyle(.secondary)
+            if !runner.capabilities.contains(.startsAlone), let note = runner.startNote {
+                Text(note).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

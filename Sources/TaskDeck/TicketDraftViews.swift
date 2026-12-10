@@ -1,9 +1,20 @@
 import SwiftUI
 
-/// A ticket description in Markdown, with a preview of how it reads.
+/// A ticket description in Markdown, with a preview of how it reads. Given the title too, it
+/// also takes a rough note and has Claude write both from it.
 struct DescriptionField: View {
+    @Environment(AppStore.self) private var store
     @Binding var text: String
+    /// The title Claude writes along with the description; nil for a field that is not drafted.
+    var title: Binding<String>?
+    var tracker: TrackerKind?
     @State private var preview = false
+    @State private var working = false
+    @State private var failure: String?
+    /// What the draft replaced, so it can be put back.
+    @State private var replaced: (title: String, text: String)?
+
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -21,7 +32,7 @@ struct DescriptionField: View {
             Group {
                 if preview {
                     ScrollView {
-                        MarkdownView(text: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "*No description.*" : text)
+                        MarkdownView(text: isEmpty ? "*No description.*" : text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(6)
                     }
@@ -30,65 +41,73 @@ struct DescriptionField: View {
                         .font(.body)
                         .scrollContentBackground(.hidden)
                         .padding(4)
+                        .overlay(alignment: .topLeading) {
+                            if title != nil, text.isEmpty {
+                                Text("What needs doing? Write it roughly, or paste messages, logs or links, then draft it with Claude.")
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 9).padding(.vertical, 4)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                 }
             }
             .frame(height: 170)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.1)))
-            Text("Markdown. Converted to the tracker's own format when the ticket is created.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// A rough note in, a ticket title and description out.
-struct DraftWithClaude: View {
-    @Environment(AppStore.self) private var store
-    @Binding var title: String
-    @Binding var description: String
-    let tracker: TrackerKind?
-    @State private var note = ""
-    @State private var working = false
-    @State private var failure: String?
-
-    var body: some View {
-        TextField("Note", text: $note,
-                  prompt: Text("What needs doing? Paste messages, logs or links as context."),
-                  axis: .vertical)
-            .lineLimit(3...8)
-        HStack(alignment: .firstTextBaseline) {
-            if let failure {
-                Text(failure).font(.caption).foregroundStyle(.red)
-            } else {
-                // The UI promises that private notes never reach the AI.
-                Text("Only this note and the title and description above are sent to Claude.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button {
-                Task { await generate() }
-            } label: {
-                if working {
-                    ProgressView().controlSize(.small)
+            HStack(alignment: .firstTextBaseline) {
+                if let failure {
+                    Text(failure).font(.caption).foregroundStyle(.red)
+                } else if title != nil {
+                    // The UI promises that private notes never reach the AI.
+                    Text("Markdown. Draft with Claude sends only this text and the title, and replaces both.")
+                        .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Label("Generate", systemImage: "sparkles")
+                    Text("Markdown. Converted to the tracker's own format when the ticket is created.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let title {
+                    Spacer()
+                    if let replaced, !working {
+                        Button("Undo") {
+                            title.wrappedValue = replaced.title
+                            text = replaced.text
+                            self.replaced = nil
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Put back what was here before the draft.")
+                    }
+                    Button {
+                        Task { await draft(title) }
+                    } label: {
+                        if working {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Draft with Claude", systemImage: "sparkles")
+                        }
+                    }
+                    .disabled(working || isEmpty)
+                    .help("Claude writes the title and the description from what is typed here.")
                 }
             }
-            .disabled(working || note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .help("Write the title and description from this note. Replaces what is there now.")
         }
     }
 
-    private func generate() async {
+    /// What is typed is the note: it is not sent a second time as the description to keep.
+    private func draft(_ title: Binding<String>) async {
         working = true
         failure = nil
         defer { working = false }
+        let before = (title: title.wrappedValue, text: text)
         do {
-            let draft = try await Claude.draftTicket(note: note, title: title, description: description,
+            let draft = try await Claude.draftTicket(note: before.text, title: before.title, description: "",
                                                      tracker: tracker, model: store.claudeModel,
                                                      instructions: store.aiInstructions)
-            if !draft.title.isEmpty { title = draft.title }
-            description = draft.description
+            // Typed on while Claude wrote: the newer text stays.
+            guard text == before.text else { return }
+            if !draft.title.isEmpty { title.wrappedValue = draft.title }
+            text = draft.description
+            replaced = before
+            preview = false
         } catch {
             failure = error.localizedDescription
         }

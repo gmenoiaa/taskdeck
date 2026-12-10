@@ -346,21 +346,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         return true
     }
 
-    /// The space whose tracker a link points into, by the tracker's address. Nil when it is not a
-    /// link or no space's tracker lives there.
     private func ticketSpace(of link: String) -> Project? {
-        guard link.lowercased().hasPrefix("http"), !link.contains(where: \.isWhitespace),
-              let host = URLComponents(string: link)?.host?.lowercased() else { return nil }
-        let spaces = store.projects.filter { space in
-            guard space.kind != .other else { return false }
-            let base = URLComponents(string: space.baseURL.trimmingCharacters(in: .whitespaces))?.host?.lowercased()
-            return base == host || (base == nil && space.kind == .github && host == "github.com")
-        }
-        // Several spaces can share a host (github.com): the one whose address the link starts
-        // with, then the one the board shows.
-        return spaces.first { !$0.baseURL.isEmpty && link.lowercased().hasPrefix($0.baseURL.trimmingCharacters(in: .whitespaces).lowercased()) }
-            ?? spaces.first { $0.id == filter }
-            ?? spaces.first
+        LinkResolver.space(of: link, among: store.projects, preferring: filter)
     }
 
     /// Opens the review sheet. Without a link the sheet looks at the clipboard itself.

@@ -221,6 +221,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   over are in `claude-desktop.json` beside `data.json`: status is the `interactive` row of
   `claude agents --json --all` whose `cwd` is that checkout or inside it, and those rows include
   every terminal's session, so only listed checkouts are looked up.
+- `CodexRunner` runs `codex "<first message>"` in a terminal window (`TerminalApp.open`), in a
+  checkout this app makes; the window is the session. Its worktree ids are `codex:<checkout path>`
+  and its checkouts are in `codex.json` beside `data.json`, each with the name of the script its
+  terminal runs: a process running that script means the session is open, and Open brings that
+  window forward or, once it was closed, runs `codex resume --last` in the checkout. What the
+  agent last did is read from Codex's own records (`CodexRecords`: the folder in the first line,
+  `task_started` / `task_complete` after it), only read and only those lines. It lacks
+  `startsAlone`, since Codex can stop at a trust question in a new folder, and says so through
+  `SessionRunner.startNote`, which is what the start sheets show for such a runner.
 - `claude --bg` hands the session to a background service that keeps the environment it started
   with, so environment variables set when starting a session do not reach it (only
   `CLAUDE_CONFIG_DIR` works, because each home has its own service). The GitHub account goes in a
