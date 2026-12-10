@@ -197,6 +197,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   (plus `@<home>` for a non-default Claude home). The folders and homes it knows are in
   `claude-code.json` beside `data.json`. A repository Claude Code has not been trusted in refuses
   to start a session: the user runs `claude` there once.
+- A terminal is opened only through `TerminalApp.open` (`TerminalApp.swift`), with a `.command`
+  script: in the terminal chosen in Settings → Agents (per Mac, `UserDefaults`), else the macOS
+  default for such files. The menu offers the terminals in `TerminalApp.known` that macOS says
+  open a `.command` file; a new terminal is one more line there. Finding a session's open tab
+  again is separate (`AttachedTerminal`) and knows Terminal and iTerm only.
 - `ClaudeDesktopRunner` starts a session in the Claude app's Code tab with the link
   `claude://code/new?folder=…&q=…`, the only way in: the app shows the message typed in, asks the
   user to confirm the folder and waits for them to send it. The link takes no worktree, model,
