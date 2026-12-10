@@ -352,6 +352,9 @@ private struct PeerRow: View {
                 Text(status?.name.map { "\($0) — \(peer)" } ?? peer)
                 if status?.syncing == true {
                     Text("Syncing…").font(.caption).foregroundStyle(.secondary)
+                } else if status?.away == true, status?.lastSynced != nil {
+                    // Not an error: it syncs by itself when the Mac is back.
+                    Text("Asleep or offline. TaskDeck keeps trying.").font(.caption).foregroundStyle(.secondary)
                 } else if let error = status?.error {
                     Text(error).font(.caption).foregroundStyle(.red).lineLimit(3)
                 }

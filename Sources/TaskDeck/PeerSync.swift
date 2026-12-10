@@ -7,6 +7,8 @@ struct PeerStatus: Equatable {
     var lastSynced: Date?
     var schema: Int?
     var error: String?
+    /// The error is only that the Mac did not answer: asleep, off or out of the tailnet.
+    var away = false
     var syncing = false
     /// The other Mac's `Machine.id` and what it can do (`PeerFeature`), once it answered.
     var machine: String?
@@ -33,30 +35,51 @@ struct SyncWarning: Equatable {
         var name: String
         var lastSynced: Date?
         var error: String?
+        /// It did not answer at all (`PeerStatus.away`).
+        var away = false
+        /// The data version it last said it runs.
+        var schema: Int?
     }
 
     /// A Mac not synced with for `LeadMac.stale` (the time after which it stops counting for the
-    /// lead too), so a sleep or a network change in between says nothing. A Mac that lists no
-    /// other Mac only ever gets synced by them, so it goes by when it last heard from any.
+    /// lead too), so a network change in between says nothing. A Mac that lists no other Mac only
+    /// ever gets synced by them, so it goes by when it last heard from any.
     /// `since` stands in for a sync not seen yet: when this run of the app started.
-    static func make(peers: [Peer], lastHeard: Date?, serverProblem: String?, since: Date, now: Date) -> SyncWarning? {
+    ///
+    /// Sleep is not a problem to report. A Mac that synced before and now does not answer is
+    /// asleep or off, and says nothing unless this Mac has a problem of its own; one never reached
+    /// still counts, since its name may be wrong. And this Mac's own sleep is not time without
+    /// sync: the wait starts again at `awakeSince`. A Mac on another data version cannot sync
+    /// however long one waits, so that is said at once.
+    static func make(peers: [Peer], lastHeard: Date?, serverProblem: String?, since: Date, awakeSince: Date? = nil,
+                     schema: Int = SyncSchema.current, now: Date) -> SyncWarning? {
         func when(_ date: Date?) -> String {
             guard let date else { return "since TaskDeck opened" }
             let sameDay = Calendar.current.isDate(date, inSameDayAs: now)
             return "since " + date.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
         }
-        func quiet(_ date: Date?) -> Bool { now.timeIntervalSince(date ?? since) >= LeadMac.stale }
+        func quiet(_ date: Date?) -> Bool {
+            now.timeIntervalSince(max(date ?? since, awakeSince ?? .distantPast)) >= LeadMac.stale
+        }
+        func otherVersion(_ peer: Peer) -> Bool { peer.schema.map { $0 != schema } ?? false }
+        func asleep(_ peer: Peer) -> Bool { peer.away && peer.lastSynced != nil && serverProblem == nil }
 
         if peers.isEmpty {
             guard quiet(lastHeard) else { return nil }
             return SyncWarning(title: "No other Mac has synced \(when(lastHeard))",
                                reason: serverProblem ?? "Check that TaskDeck is open and Tailscale is connected on the other Mac.")
         }
-        let stuck = peers.filter { quiet($0.lastSynced) }
+        let stuck = peers.filter { otherVersion($0) || (quiet($0.lastSynced) && !asleep($0)) }
         guard let first = stuck.first else { return nil }
-        let title = stuck.count == 1
-            ? "Not syncing with \(AppStore.shortHostName(first.name)) \(when(first.lastSynced))"
-            : "Not syncing with \(stuck.count) Macs"
+        let name = AppStore.shortHostName(first.name)
+        let title: String
+        if stuck.count > 1 {
+            title = "Not syncing with \(stuck.count) Macs"
+        } else if let theirs = first.schema, theirs != schema {
+            title = theirs > schema ? "Update TaskDeck on this Mac to sync with \(name)" : "Update TaskDeck on \(name) to sync with it"
+        } else {
+            title = "Not syncing with \(name) \(when(first.lastSynced))"
+        }
         return SyncWarning(title: title, reason: serverProblem ?? first.error ?? "No answer yet.",
                            stuck: stuck.map { Stuck(name: AppStore.shortHostName($0.name), since: when($0.lastSynced), error: $0.error) })
     }
@@ -68,6 +91,13 @@ struct SyncWarning: Equatable {
 /// reached (not reach out) still gets everything when the other one syncs.
 extension AppStore {
     static let syncEvery: Duration = .seconds(120)
+    /// After a round that failed, the next ones come sooner: a Mac that just woke is usually
+    /// ahead of its tailnet by a few seconds, not by two minutes.
+    static let syncRetries: [Duration] = [.seconds(5), .seconds(15), .seconds(30)]
+
+    static func syncWait(afterFailures failures: Int) -> Duration {
+        failures > 0 && failures <= syncRetries.count ? syncRetries[failures - 1] : syncEvery
+    }
     /// After a change, a short wait gathers the next few changes into one sync.
     static let syncDelay: Duration = .seconds(3)
 
@@ -114,14 +144,47 @@ extension AppStore {
             retrySyncSettings()
             return
         }
+        startSyncLoop(address: address)
+    }
+
+    /// The periodic sync, starting with one now.
+    private func startSyncLoop(address: String) {
+        syncLoop?.cancel()
         syncLoop = Task { @MainActor [weak self] in
+            var failing: Set<String> = []
+            var failures = 0
             while !Task.isCancelled {
                 // Tailscale reconnected with another address, or went away: listen again.
                 if TailscaleAddress.current != address { self?.applySyncSettings(); return }
                 await self?.syncNow()
-                try? await Task.sleep(for: Self.syncEvery)
+                guard !Task.isCancelled, let self else { return }
+                // One still in flight (started before a sleep, say) has not gone through either.
+                let now = Set(self.syncPeers.filter { self.peerStatus[$0]?.error != nil || self.peerStatus[$0]?.syncing == true })
+                // A Mac that just stopped answering starts the quick retries again, whatever
+                // another one, asleep for hours, has used up.
+                failures = now.isEmpty ? 0 : now.isSubset(of: failing) ? failures + 1 : 1
+                failing = now
+                try? await Task.sleep(for: Self.syncWait(afterFailures: failures))
             }
         }
+    }
+
+    /// This Mac woke: sync now rather than at the loop's next round, which may be two minutes
+    /// away, and count the time without sync from here.
+    func syncAfterWake() {
+        wokeAt = Date()
+        guard syncEnabled else { return }
+        if let server = peerServer { startSyncLoop(address: server.host) } else { applySyncSettings() }
+    }
+
+    /// Another Mac runs a newer data version, so nothing syncs until this one is updated: look
+    /// for the update now instead of at the next six-hourly check. Asked again every ten minutes,
+    /// since a Mac built from source can be ahead of the release for a while.
+    func updateForNewerPeer() {
+        guard UpdatePrefs.checkAutomatically, !AppVersion.isLocal || UpdateFeed.override != nil else { return }
+        if let last = newerPeerChecked, Date().timeIntervalSince(last) < 600 { return }
+        newerPeerChecked = Date()
+        Task { await checkForUpdate(userAsked: false) }
     }
 
     /// Why the other Macs are not getting this one's changes, once it has lasted; nil while sync
@@ -132,10 +195,11 @@ extension AppStore {
             let status = peerStatus[peer] ?? PeerStatus()
             // The Mac's own name once it answered; before that, the first part of its tailnet name.
             let name = status.name ?? String(peer.split(separator: ".").first ?? Substring(peer))
-            return SyncWarning.Peer(name: name, lastSynced: status.lastSynced, error: status.error)
+            return SyncWarning.Peer(name: name, lastSynced: status.lastSynced, error: status.error,
+                                    away: status.away, schema: status.schema)
         }
         return SyncWarning.make(peers: peers, lastHeard: hostSeen.values.max(), serverProblem: syncServerProblem,
-                                since: launchedAt, now: now)
+                                since: launchedAt, awakeSince: wokeAt, now: now)
     }
 
     static let syncRetryEvery: Duration = .seconds(15)
@@ -208,6 +272,7 @@ extension AppStore {
             status.wantsKeys = reply.wantsKeys ?? []
             status.lastSynced = Date()
             status.error = nil
+            status.away = false
             if KeyShare.enabled {
                 if let sealed = reply.keys {
                     acceptKeys(sealed, from: reply.machine, name: reply.name, secret: secret)
@@ -215,8 +280,15 @@ extension AppStore {
                 owesKeys = !KeyShare.giving(asked: status.wantsKeys, shareable: KeyShare.shareable(spaces: projects),
                                             store: SystemKeyStore()).isEmpty
             }
+        } catch let refusal as PeerRefusal where refusal.schema != SyncSchema.current {
+            // Its own words are from its side ("update the other Mac"), so say it from this one.
+            status.schema = refusal.schema
+            status.error = SyncMerge.Failure.otherSchema(mine: SyncSchema.current, theirs: refusal.schema).localizedDescription
+            status.away = false
+            if refusal.schema > SyncSchema.current { updateForNewerPeer() }
         } catch {
             status.error = error.localizedDescription
+            status.away = error is PeerUnreachable
         }
         status.syncing = false
         peerStatus[peer] = status
@@ -269,6 +341,7 @@ extension AppStore {
         var reply = PeerMessage(schema: SyncSchema.current, machine: Machine.id, name: machineName)
         guard syncEnabled else { reply.error = "Sync is turned off on \(machineName)."; return reply }
         guard saveBlocked == nil else { reply.error = "\(machineName) is not saving its data."; return reply }
+        if message.schema > SyncSchema.current, message.machine != Machine.id { updateForNewerPeer() }
         do {
             try check(message)
             hostSeen[message.machine] = Date()

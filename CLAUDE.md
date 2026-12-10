@@ -91,6 +91,12 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   edits. `TaskDeck serve <file> [port]` and `TaskDeck sync <file> <peer>` are a data-file peer for
   testing on one Mac; run them from the installed app (`/Applications/TaskDeck.app/Contents/MacOS/TaskDeck`),
   since the firewall drops an unsigned debug build.
+- A sync that fails says which kind (`PeerSync.swift`): `PeerUnreachable` is a Mac that did not
+  answer (asleep, off), which is not warned about once it has synced before; `PeerRefusal` carries
+  the other Mac's data version, and a newer one makes this Mac look for an update at once
+  (`updateForNewerPeer`). A refused connection is neither: that Mac is on without TaskDeck
+  listening. The sync loop retries after 5, 15 and 30 seconds, and a wake starts it again
+  (`syncAfterWake`), with the warning's ten minutes counted from the wake.
 - Each Mac publishes its own sessions as the record `host:<Machine.id>` (`Hosts.swift`), which
   only that Mac writes; `applying` never takes this Mac's own from another. Other Macs' sessions
   come back as `AgentSession` with `host` set (`isRemote`): `Runners.of` returns nil for them, so

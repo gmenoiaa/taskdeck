@@ -219,6 +219,10 @@ final class AppStore {
     @ObservationIgnored var hostSeen: [String: Date] = [:]
     /// When this run of the app started: how long sync has had to work before it counts as broken.
     @ObservationIgnored let launchedAt = Date()
+    /// When this Mac last woke from sleep: the time asleep is not time without sync. Not saved.
+    @ObservationIgnored var wokeAt: Date?
+    /// When an update was last looked for because another Mac runs a newer data version.
+    @ObservationIgnored var newerPeerChecked: Date?
     /// This Mac's sessions as last published to the others; saved, so a restart does not republish.
     @ObservationIgnored var publishedHost: HostState?
     /// Where an update stands (`Updater.swift`), and the checked app waiting to be installed.
@@ -405,6 +409,7 @@ final class AppStore {
 
     private func returned(_ reason: String) {
         awayReasons.remove(reason)
+        if reason == "sleep" { syncAfterWake() }
         if awayReasons.isEmpty, activeSince == nil { activeSince = Date() }
         // A display that wakes behind a locked screen is not the user being back.
         guard awayReasons.isEmpty, awaySince != nil else { return }
