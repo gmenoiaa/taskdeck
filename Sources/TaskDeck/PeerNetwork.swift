@@ -221,6 +221,20 @@ final class PeerServer: @unchecked Sendable {
     }
 }
 
+/// The other Mac did not answer at all: asleep, off or out of the tailnet. Told apart from a Mac
+/// that answers with a refusal, since a sleeping Mac is nothing to warn about.
+struct PeerUnreachable: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+/// The other Mac answered that it will not sync, and which data version it runs.
+struct PeerRefusal: LocalizedError {
+    var message: String
+    var schema: Int
+    var errorDescription: String? { message }
+}
+
 /// Asks another Mac.
 enum PeerClient {
     static let defaultPort: UInt16 = 47621
@@ -264,7 +278,7 @@ enum PeerClient {
             throw ToolFailure.failed("The answer from \(host) was not signed with the pairing secret.")
         }
         let reply = try AppStore.Snapshot.recordDecoder.decode(PeerMessage.self, from: answer.body)
-        if let error = reply.error { throw ToolFailure.failed(error) }
+        if let error = reply.error { throw PeerRefusal(message: error, schema: reply.schema) }
         return reply
     }
 
@@ -286,17 +300,34 @@ enum PeerClient {
                     })
                     PeerHTTP.receive(connection) { finish($0) }
                 case .failed(let error):
-                    finish(.failure(ToolFailure.failed("Could not reach \(host): \(error.localizedDescription)")))
+                    finish(.failure(unreachable(host, error)))
                 case .waiting(let error):
-                    finish(.failure(ToolFailure.failed("Could not reach \(host): \(error.localizedDescription)")))
+                    // Refused means the Mac is awake and nothing listens: waiting will not help.
+                    if case .posix(.ECONNREFUSED) = error { return finish(.failure(unreachable(host, error))) }
+                    // Just after a wake the tailnet takes a moment: the connection goes through by
+                    // itself once there is a route, so it gets a few seconds before this counts.
+                    queue.asyncAfter(deadline: .now() + waitingGrace) {
+                        if case .waiting = connection.state { finish(.failure(unreachable(host, error))) }
+                    }
                 default: break
                 }
             }
             connection.start(queue: queue)
             queue.asyncAfter(deadline: .now() + PeerHTTP.timeout) {
-                finish(.failure(ToolFailure.failed("\(host) did not answer in time.")))
+                finish(.failure(PeerUnreachable(message: "\(host) did not answer in time.")))
             }
         }
+    }
+
+    static let waitingGrace: TimeInterval = 8
+
+    /// A refused connection is a Mac that is awake without TaskDeck listening, which the user
+    /// should hear about; anything else is a Mac that is not there right now.
+    static func unreachable(_ host: String, _ error: NWError) -> Error {
+        if case .posix(.ECONNREFUSED) = error {
+            return ToolFailure.failed("\(host) is on, but TaskDeck does not answer there. Check that it is open and sync is on.")
+        }
+        return PeerUnreachable(message: "Could not reach \(host): \(error.localizedDescription)")
     }
 
     /// The continuation must be resumed exactly once, whichever of answer, failure or timeout comes first.
