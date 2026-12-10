@@ -77,7 +77,7 @@ enum CodeReview {
     }
 }
 
-/// Starts a code review session in Orca from a pull request's link.
+/// Starts a code review session from a pull request's link, in the space's runner or the one chosen here.
 struct CodeReviewView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -99,6 +99,8 @@ struct CodeReviewView: View {
     @State private var parent = "~"
     /// The `SessionRunner.id` of the chosen space, or the app's default without one.
     @State private var runnerId = ""
+    /// Set once the runner is chosen by hand: another space then no longer changes it.
+    @State private var runnerPicked = false
     @State private var agent = ""
     @State private var name = ""
     @State private var claudeHome = ""
@@ -115,6 +117,7 @@ struct CodeReviewView: View {
     @State private var error: String?
     /// The `Machine.id` of the Mac that starts the review. Another Mac gets a `SessionRequest`.
     @State private var host = Machine.id
+    @State private var showOptions = false
 
     private var pullRequest: CodeReview.PullRequest? { CodeReview.pullRequest(link) }
     private var project: Project? { store.project(spaceId) }
@@ -142,6 +145,10 @@ struct CodeReviewView: View {
         return runners.first { $0.id == runnerId } ?? runners.first
     }
     private var remoteAgents: [String] { remoteRunner?.agents ?? [] }
+    /// The space's runner, or the one chosen by hand in its place.
+    private var wantedRunner: any SessionRunner {
+        runnerPicked ? Runners.find(runnerId) ?? store.runner(for: project) : store.runner(for: project)
+    }
     private var canStart: Bool {
         if isRemote {
             return !starting && pullRequest != nil && remoteAgents.contains(agent)
@@ -165,72 +172,35 @@ struct CodeReviewView: View {
             Divider()
 
             Form {
-                RunOnPicker(host: $host)
-                    .onChange(of: host) { hostChanged() }
                 TextField("Pull request", text: $link, prompt: Text("https://github.com/owner/name/pull/123"))
                 if !link.trimmingCharacters(in: .whitespaces).isEmpty, pullRequest == nil {
                     Text("Paste the pull request's github.com address.").font(.caption).foregroundStyle(.red)
                 }
-                if let pullRequest {
-                    if isRemote {
-                        LabeledContent("Repository", value: pullRequest.slug)
-                    } else if let repo {
-                        LabeledContent("Repository", value: repo.name)
-                    } else if !loading {
-                        LabeledContent("Clone into") {
-                            HStack(spacing: 6) {
-                                TextField("Parent folder", text: $parent, prompt: Text("~/Workspace")).labelsHidden()
-                                Button("Choose…") { chooseParent() }.tint(nil)
-                            }
-                        }
-                        switch destination {
-                        case .success(let path):
-                            Text("\(runner.label) does not have \(pullRequest.slug) yet. It is cloned to \(path) and added to \(runner.label).")
-                                .font(.caption).foregroundStyle(.secondary)
-                        case .failure(let problem):
-                            Text(problem.localizedDescription).font(.caption).foregroundStyle(.red)
-                        case nil:
-                            EmptyView()
-                        }
+                if let pullRequest, !isRemote, case .success(let path) = destination {
+                    Text("\(runner.label) does not have \(pullRequest.slug) yet. It is cloned to \(path) and added to \(runner.label).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Picker("Run in", selection: runChoice) {
+                    if !runOptions.contains(where: { $0.tag == runTag }) {
+                        Text(isRemote ? "Choose…" : "Loading…").tag(runTag)
                     }
-                    Toggle("Start from the pull request's code", isOn: $checkOut)
-                        .help("On: the pull request is fetched and the new checkout starts from it, so the agent reads the code under review. Off: the checkout starts from the repository's default branch.")
+                    ForEach(runOptions, id: \.tag) { Text($0.label).tag($0.tag) }
+                }
+                if isRemote {
+                    Text("Starts on \(store.hostName(host)).").font(.caption).foregroundStyle(.secondary)
                 }
                 Picker("Space", selection: $spaceId) {
                     Text("None").tag(UUID?.none)
                     ForEach(store.projects) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
                 .help("Its Claude home, GitHub account and code review message are used, and the card goes on its board.")
-                if isRemote {
-                    Picker("Agent", selection: $agent) {
-                        if !remoteAgents.contains(agent) { Text("Choose…").tag(agent) }
-                        ForEach(remoteAgents, id: \.self) { Text(AgentKind.label($0)).tag($0) }
-                    }
-                } else {
-                    Picker("Agent", selection: $agent) {
-                        if agent.isEmpty { Text("Loading…").tag("") }
-                        ForEach(runner.agents, id: \.id) { Text($0.label).tag($0.id) }
-                    }
+                Section {
+                    DisclosureGroup("Options", isExpanded: $showOptions) { options }
                 }
-                if !isRemote, takesHome {
-                    TextField("Claude home", text: $claudeHome, prompt: Text("~/.claude (default)"))
-                    if homeMissing {
-                        Text("“\(homeTyped)” is not a directory on this Mac.").font(.caption).foregroundStyle(.red)
-                    }
-                }
-                if !isRemote {
-                    GitHubAccountPicker(selection: $githubAccount)
-                    RunnerNotes.Accounts(runner: runner)
-                }
-                TextField("Worktree name", text: $name)
-                // A session on another Mac shows here only on a card: its Mac publishes sessions by task.
-                Toggle("Add a card to the board", isOn: isRemote ? .constant(true) : $addCard)
-                    .disabled(isRemote)
-                    .help(isRemote ? "Always on for another Mac: the card is where its session shows on this board." : "On: a card for the review goes in In progress, with the session on it, so its status, notifications and time tracking work as for a task. Off: the session is only started in \(runner.label).")
                 Section("First message to the agent") {
                     TextEditor(text: $prompt)
                         .font(.callout.monospaced())
-                        .frame(minHeight: 150)
+                        .frame(minHeight: 220)
                     if let promptProblem {
                         Text(promptProblem).font(.caption).foregroundStyle(.red)
                     }
@@ -269,9 +239,86 @@ struct CodeReviewView: View {
             adoptPullRequest()
         }
         .onChange(of: spaceId) { _, _ in adoptSpace() }
+        .onChange(of: optionsProblem) { _, problem in if problem { showOptions = true } }
         // The title is asked again when the account changes: a private repository answers only
         // to the account that can see it.
         .task(id: "\(pullRequest?.url ?? "")|\(githubAccount)") { await fetchTitle() }
+    }
+
+    /// What the space and the link already settle: seldom changed, so out of the way.
+    @ViewBuilder private var options: some View {
+        RunOnPicker(host: $host)
+            .onChange(of: host) { hostChanged() }
+        if let pullRequest {
+            if isRemote {
+                LabeledContent("Repository", value: pullRequest.slug)
+            } else if let repo {
+                LabeledContent("Repository", value: repo.name)
+            } else if !loading {
+                LabeledContent("Clone into") {
+                    HStack(spacing: 6) {
+                        TextField("Parent folder", text: $parent, prompt: Text("~/Workspace")).labelsHidden()
+                        Button("Choose…") { chooseParent() }.tint(nil)
+                    }
+                }
+                if case .failure(let problem) = destination {
+                    Text(problem.localizedDescription).font(.caption).foregroundStyle(.red)
+                }
+            }
+            Toggle("Start from the pull request's code", isOn: $checkOut)
+                .help("On: the pull request is fetched and the new checkout starts from it, so the agent reads the code under review. Off: the checkout starts from the repository's default branch.")
+        }
+        if !isRemote, takesHome {
+            TextField("Claude home", text: $claudeHome, prompt: Text("~/.claude (default)"))
+            if homeMissing {
+                Text("“\(homeTyped)” is not a directory on this Mac.").font(.caption).foregroundStyle(.red)
+            }
+        }
+        if !isRemote {
+            GitHubAccountPicker(selection: $githubAccount)
+            RunnerNotes.Accounts(runner: runner)
+        }
+        TextField("Worktree name", text: $name)
+        // A session on another Mac shows here only on a card: its Mac publishes sessions by task.
+        Toggle("Add a card to the board", isOn: isRemote ? .constant(true) : $addCard)
+            .disabled(isRemote)
+            .help(isRemote ? "Always on for another Mac: the card is where its session shows on this board." : "On: a card for the review goes in In progress, with the session on it, so its status, notifications and time tracking work as for a task. Off: the session is only started in \(runner.label).")
+    }
+
+    /// Something in Options keeps Start off, so it must not stay folded away.
+    private var optionsProblem: Bool {
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return pullRequest != nil }
+        guard !isRemote else { return false }
+        if case .failure = destination { return true }
+        return homeMissing
+    }
+
+    /// The runner and its agent as one choice: only a runner with several agents names them.
+    private var runOptions: [(tag: String, label: String)] {
+        func rows(id: String, label: String, agents: [String]) -> [(tag: String, label: String)] {
+            agents.map { (Self.runTag(id, $0), agents.count > 1 ? "\(label) · \(AgentKind.label($0))" : label) }
+        }
+        if isRemote {
+            return store.publishedRunners(of: host).flatMap { rows(id: $0.id, label: $0.label, agents: $0.agents) }
+        }
+        return Runners.all.flatMap { rows(id: $0.id, label: $0.label, agents: $0.agents.map(\.id)) }
+    }
+
+    /// No runner or agent id has a space in it.
+    private static func runTag(_ runner: String, _ agent: String) -> String { runner + " " + agent }
+    private var runTag: String { Self.runTag(isRemote ? remoteRunner?.id ?? runnerId : runnerId, agent) }
+
+    /// Only a choice made in the menu gets here, not the runner a space or another Mac brings.
+    private var runChoice: Binding<String> {
+        Binding(get: { runTag }, set: { chosen in
+            let parts = chosen.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return }
+            agent = parts[1]
+            guard parts[0] != runnerId else { return }
+            runnerId = parts[0]
+            runnerPicked = true
+            runnerChanged()
+        })
     }
 
     private func prepare() async {
@@ -311,7 +358,7 @@ struct CodeReviewView: View {
     private func adoptSpace() {
         claudeHome = project?.claudeHome ?? ""
         githubAccount = project?.githubAccount ?? ""
-        let chosen = store.runner(for: project)
+        let chosen = wantedRunner
         agent = store.agent(for: project, runner: chosen).id
         if chosen.id != runnerId {
             // Another runner has other repositories; the first look happens in `prepare`.
@@ -350,7 +397,7 @@ struct CodeReviewView: View {
     /// runner has it.
     private func hostChanged() {
         error = nil
-        let wanted = store.runner(for: project)
+        let wanted = wantedRunner
         if isRemote {
             let runners = store.publishedRunners(of: host)
             runnerId = runners.contains { $0.id == wanted.id } ? wanted.id : runners.first?.id ?? wanted.id
@@ -359,6 +406,20 @@ struct CodeReviewView: View {
         } else {
             runnerId = wanted.id
             agent = store.agent(for: project, runner: wanted).id
+            Task { await loadRepos() }
+        }
+    }
+
+    /// Another runner has other repositories, and maybe other agents.
+    private func runnerChanged() {
+        error = nil
+        if isRemote {
+            if !remoteAgents.contains(agent) {
+                let preferred = project?.sessionAgent ?? store.sessionAgent
+                agent = remoteAgents.contains(preferred) ? preferred : remoteAgents.first ?? ""
+            }
+        } else {
+            if !runner.agents.contains(where: { $0.id == agent }) { agent = store.agent(for: project, runner: runner).id }
             Task { await loadRepos() }
         }
     }

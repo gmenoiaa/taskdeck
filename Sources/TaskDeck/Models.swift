@@ -651,6 +651,35 @@ enum LinkResolver {
     }
 }
 
+extension LinkResolver {
+    /// The space whose tracker a link points into, by the tracker's address. Nil when it is not a
+    /// link or no space's tracker lives there. Several spaces can share a host (github.com): then
+    /// the one the link names wins (its address with a path, its GitHub organisation, the
+    /// repository its last ticket was created in), then `preferring`, then the first.
+    static func space(of link: String, among projects: [Project], preferring: UUID?) -> Project? {
+        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard link.lowercased().hasPrefix("http"), !link.contains(where: \.isWhitespace),
+              let parts = URLComponents(string: link), let host = parts.host?.lowercased() else { return nil }
+        func base(_ space: Project) -> URLComponents? {
+            URLComponents(string: space.baseURL.trimmingCharacters(in: .whitespaces))
+        }
+        let spaces = projects.filter { space in
+            guard space.kind != .other else { return false }
+            let own = base(space)?.host?.lowercased()
+            return own == host || (own == nil && space.kind == .github && host == "github.com")
+        }
+        let path = parts.path.lowercased().split(separator: "/").map(String.init)
+        let named = spaces.first { space in
+            let own = (base(space)?.path ?? "").lowercased().split(separator: "/").map(String.init)
+            if !own.isEmpty, path.starts(with: own) { return true }
+            guard space.kind == .github, let owner = path.first else { return false }
+            if let org = space.githubOrg?.lowercased(), !org.isEmpty, org == owner { return true }
+            return path.count >= 2 && space.createTarget?.lowercased() == "\(owner)/\(path[1])"
+        }
+        return named ?? spaces.first { $0.id == preferring } ?? spaces.first
+    }
+}
+
 enum Fmt {
     /// "1:23:45" — for running timers.
     static func clock(_ seconds: TimeInterval) -> String {

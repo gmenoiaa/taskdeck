@@ -26,9 +26,8 @@ struct TaskEditor: View {
         original = task
         _task = State(initialValue: task)
         _ticket = State(initialValue: ticket ?? task.ref)
-        // A blank new task starts on "existing", the common case; a task saved without a ticket
-        // was a new one.
-        _existingTicket = State(initialValue: !task.ref.isEmpty || (task.title.isEmpty && task.draft == nil))
+        // A blank new task starts without a ticket; a link pasted on the board is one.
+        _existingTicket = State(initialValue: !task.ref.isEmpty || !(ticket ?? "").isEmpty)
         _description = State(initialValue: task.draft ?? "")
     }
 
@@ -76,10 +75,8 @@ struct TaskEditor: View {
                         TextField("Ticket", text: $ticket, prompt: Text((project?.kind ?? .other).ticketHint))
                     }
                     if !resolved.url.isEmpty {
-                        LabeledContent("Link") {
-                            Text(resolved.url).font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                        }
+                        Text(resolved.url).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     } else if project != nil, project?.baseURL.isEmpty == true, !ticketInput.isEmpty,
                               !ticketInput.lowercased().hasPrefix("http") {
                         Text("Set the space's base URL (or paste the full link) to generate the link.")
@@ -117,10 +114,7 @@ struct TaskEditor: View {
 
                 if isLocal {
                     Section {
-                        DescriptionField(text: $description)
-                    }
-                    Section("Draft with Claude") {
-                        DraftWithClaude(title: $task.title, description: $description, tracker: project?.kind)
+                        DescriptionField(text: $description, title: $task.title, tracker: project?.kind)
                     }
                 }
 
@@ -177,6 +171,14 @@ struct TaskEditor: View {
         .frame(width: isLocal ? 560 : 500)
         // The title follows the ticket as it is typed, after a short pause so a number half typed
         // is not looked up.
+        // A link typed or pasted says which tracker it is of. Only when the ticket changes, so the
+        // space picked by hand afterwards stays.
+        .onChange(of: ticket) { _, typed in
+            if let space = LinkResolver.space(of: typed, among: store.projects, preferring: task.projectId),
+               space.id != task.projectId {
+                task.projectId = space.id
+            }
+        }
         .task(id: ticketInput) {
             guard linkChanged, let project, project.kind != .other, !resolved.ref.isEmpty,
                   project.kind != .redmine || Int(resolved.ref) != nil else { return }
@@ -196,7 +198,7 @@ struct TaskEditor: View {
             Text("Its tracked time is deleted too. This cannot be undone.")
         }
         // The goal picker adds a row, once there is a goal to pick.
-        .frame(minHeight: (isLocal ? (isNew ? 600 : 680) : (isNew || hasDetails ? 230 : 400)) + (store.goals.isEmpty ? 0 : 40))
+        .frame(minHeight: (isLocal ? (isNew ? 440 : 520) : (isNew || hasDetails ? 230 : 400)) + (store.goals.isEmpty ? 0 : 40))
         // The task was saved before this opened; whatever happens there, this sheet's copy is old.
         .sheet(isPresented: $sendingToTracker, onDismiss: { dismiss() }) {
             CreateTicketView(taskId: task.id).environment(store)

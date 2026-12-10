@@ -273,6 +273,8 @@ protocol SessionRunner: Sendable {
     var agents: [AgentKind] { get }
     /// How long the first message may be, in UTF-16 units; nil for any length.
     var promptLimit: Int? { get }
+    /// What the start sheets say about how its sessions begin, for one without `startsAlone`.
+    var startNote: String? { get }
 
     func repos() async throws -> [SessionRepo]
     /// Makes the folder at `path` one of its repositories and returns it as listed.
@@ -297,6 +299,7 @@ protocol SessionRunner: Sendable {
 
 extension SessionRunner {
     var promptLimit: Int? { nil }
+    var startNote: String? { nil }
 
     func stop(_ session: AgentSession) async throws {
         throw ToolFailure.failed("\(label) cannot stop a session from here.")
@@ -315,7 +318,7 @@ extension SessionRunner {
 
 /// The runners this build knows, and the lookups the store and the views share.
 enum Runners {
-    static let all: [any SessionRunner] = [OrcaRunner(), ClaudeCodeRunner(), ClaudeDesktopRunner()]
+    static let all: [any SessionRunner] = [OrcaRunner(), ClaudeCodeRunner(), ClaudeDesktopRunner(), CodexRunner()]
     static let defaultId = OrcaRunner.id
 
     /// The runner saved under `id`; nil for one this build does not have.

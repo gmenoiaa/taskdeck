@@ -17,6 +17,7 @@ struct ClaudeDesktopRunner: SessionRunner {
     let agents: [AgentKind] = [.claude]
     /// The app cuts the message at 14,336 UTF-16 units without saying so.
     let promptLimit: Int? = 14_000
+    let startNote: String? = "Claude Desktop opens with this message typed in and asks you to confirm the folder. Nothing runs until you send it there. The folder is already a checkout of its own, so leave the app's worktree option off."
 
     private static let bundleId = "com.anthropic.claudefordesktop"
     private static var app: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) }

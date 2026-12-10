@@ -438,7 +438,7 @@ private struct AgentSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
                 let chosen = Runners.resolve(store.sessionRunner)
                 if !chosen.capabilities.contains(.startsAlone) {
-                    Text("\(chosen.label) opens each session with the first message typed in and waits for you to send it. The agent queue and other Macs cannot start sessions in it.")
+                    Text("A session in \(chosen.label) needs somebody at this Mac to begin, so the agent queue and other Macs cannot start sessions in it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
