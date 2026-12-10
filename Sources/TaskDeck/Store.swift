@@ -40,6 +40,9 @@ final class AppStore {
     @ObservationIgnored var sessionKinds: [String: SessionStatus.Kind] = [:]
     /// When each task's "session working, no timer" notice was last sent.
     @ObservationIgnored var answeredRemindedAt: [UUID: Date] = [:]
+    /// When each pull request's session was last sent a message without being asked to, by pull
+    /// request id: what keeps an agent that cannot fix its checks from being asked for ever.
+    @ObservationIgnored var autoAsked: [String: [Date]] = [:]
     /// Tickets already seen as assigned to me; nil until the first look, which only takes note.
     @ObservationIgnored var knownAssigned: Set<String>?
     /// Waiting items the user cleared from the bell's list, by `WaitingItem.id`.

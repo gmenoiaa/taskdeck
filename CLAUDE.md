@@ -179,6 +179,16 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   only into a terminal it says an agent runs in: the same text in a plain shell would be run as a
   command. The message is fixed text with the pull request's address, never GitHub's words. A
   session on another Mac gets no button.
+- With "Ask the session without me" on for that kind of news (`NotificationSettings.autoAskChecks`,
+  `autoAskConflict`, `autoAskFeedback`, `autoAskApproved`, `autoAskMerged`, all off by default), `tellPullRequest` sends the same
+  message when the news arrives and the banner says so in place of its button. The session is read
+  again first and nothing is sent at a question or a permission (`autoAskHeld`), nor past
+  `autoAskLimit` messages per pull request in two hours: an agent that cannot fix its checks would
+  be asked on every push. Approvals alone are `approved`, not `feedback`; `merged` is only told
+  when it happens, never offered in the task's list. The text is `PullRequestAsk.template` unless
+  the user wrote their own (`NotificationSettings.askMessages`, with `{number}` and `{url}`), for
+  the button as well; it is still never GitHub's words. Any new pull request news a session
+  could act on goes through `tellPullRequest`, not `Notifier.send`.
 - A stopped session's banner has a Reply field that goes the same way (`AppStore.reply`), only
   while `SessionStatus.takesReply` and no `ask`: at a permission prompt or a list of choices typed
   text would pick an option. The session is read again before sending, since a banner can be hours
