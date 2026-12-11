@@ -8,34 +8,63 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $tab) {
             GeneralSettings()
+                .settingsPage()
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag("general")
             TimerSettings()
+                .settingsPage()
                 .tabItem { Label("Timers", systemImage: "timer") }
                 .tag("timers")
             NotificationSettingsTab()
+                .settingsPage()
                 .tabItem { Label("Notifications", systemImage: "bell") }
                 .tag("notifications")
             BoardSettings()
+                .settingsPage()
                 .tabItem { Label("Board", systemImage: "rectangle.split.3x1") }
                 .tag("board")
             ProjectsView()
                 .frame(width: 560, height: 420)
+                .settingsPage()
                 .tabItem { Label("Spaces", systemImage: "folder") }
                 .tag("projects")
             AgentSettings()
+                .settingsPage()
                 .tabItem { Label("Agents", systemImage: "terminal") }
                 .tag("agents")
             ReviewSettings()
+                .settingsPage()
                 .tabItem { Label("Review", systemImage: "checklist") }
                 .tag("review")
             AISettings()
+                .settingsPage()
                 .tabItem { Label("AI", systemImage: "sparkles") }
                 .tag("ai")
             SyncSettings()
+                .settingsPage()
                 .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
                 .tag("sync")
         }
+    }
+}
+
+extension View {
+    /// A Settings tab sizes the window to its content, so a long one grew past the bottom of the
+    /// screen with no way to reach its last sections. Capped at what the screen leaves, the
+    /// tab's form scrolls instead.
+    func settingsPage() -> some View {
+        // Asked for its ideal height (fixedSize), the frame gives the content's own height up to
+        // the cap: a short tab keeps a short window, a long one stops at the cap.
+        frame(maxHeight: SettingsView.maxPageHeight)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension SettingsView {
+    /// Tall enough for most tabs whole, never more than the screen minus the window's title and tabs.
+    static var maxPageHeight: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 800
+        return max(360, min(680, screen - 160))
     }
 }
 
