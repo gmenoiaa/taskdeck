@@ -5,13 +5,16 @@ import Foundation
 struct Notice {
     enum Kind: String, CaseIterable, Identifiable {
         case sessions, pullRequests, assigned, reminders, standup, time
+        /// What the operator session asks the user to look at: a pull request ready to merge,
+        /// or something it is stuck on. Its own words, so no channel gets it unless chosen.
+        case `operator`
         /// "Send a test": goes to every channel that is on, whatever kinds it takes.
         case test
 
         var id: String { rawValue }
 
         /// The kinds a channel can choose between.
-        static let choosable: [Kind] = [.sessions, .pullRequests, .assigned, .reminders, .standup, .time]
+        static let choosable: [Kind] = [.sessions, .pullRequests, .assigned, .reminders, .standup, .time, .operator]
 
         var label: String {
             switch self {
@@ -21,6 +24,7 @@ struct Notice {
             case .reminders: return "Task reminders"
             case .standup: return "Daily standup"
             case .time: return "Time and timers"
+            case .operator: return "Operator"
             case .test: return "Test"
             }
         }

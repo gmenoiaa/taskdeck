@@ -1,9 +1,11 @@
 import Foundation
 
 /// How far an operator session may go in a space (`Project.operatorLevel`): `suggest` reads,
-/// waits for news, suggests and writes in the log; `act` also moves cards.
+/// waits for news, judges, suggests and writes in the log; `act` also moves cards; `work` also
+/// queues tasks for agents and sends sessions the fixed pull request messages. A build that does
+/// not know a level reads it as off, the safe side, so a new one needs no new data version.
 enum OperatorLevel: String, Codable, CaseIterable, Identifiable {
-    case off, suggest, act
+    case off, suggest, act, work
     var id: String { rawValue }
 
     var label: String {
@@ -11,8 +13,12 @@ enum OperatorLevel: String, Codable, CaseIterable, Identifiable {
         case .off: return "Off"
         case .suggest: return "Suggest"
         case .act: return "Suggest and move cards"
+        case .work: return "Suggest, move cards and run work"
         }
     }
+
+    var movesCards: Bool { self == .act || self == .work }
+    var runsWork: Bool { self == .work }
 }
 
 extension Project {
@@ -28,6 +34,7 @@ struct BoardRequest: Codable, Equatable {
 
     enum Verb: String, Codable, CaseIterable {
         case spaces, columns, list, show, move, log, wait, suggest, unsuggest, ticket, readiness, scout
+        case queue, ask, pr, mergeable, escalate
     }
 
     /// `wait` gives up after this many seconds without news, unless told otherwise. Under the
@@ -49,8 +56,12 @@ struct BoardRequest: Codable, Equatable {
     var verdict: String?
     /// `readiness`: the ticket the task waits on.
     var blockedBy: String?
-    /// `scout`: the repository to look in, by name.
+    /// `scout`, `queue`: the repository, by name.
     var repo: String?
+    /// `ask`, `pr`, `mergeable`: the pull request's number, when the task has several.
+    var pr: Int?
+    /// `ask`: what to ask (`PullRequestAsk`).
+    var kind: String?
 }
 
 /// The answer: `ok` with whatever the verb returns, or an error the command prints.
@@ -64,6 +75,7 @@ struct BoardReply: Codable, Equatable {
     var tasks: [BoardTask]?
     var task: BoardTask?
     var ticket: BoardTicket?
+    var pullRequest: BoardPullRequestDetail?
     var logged: OperatorLogEntry?
     /// `wait`: the news, oldest first, and the cursor to pass to the next `wait`.
     var events: [OperatorEvent]?
@@ -124,6 +136,8 @@ struct BoardTask: Codable, Equatable {
     var readiness: BoardReadiness?
     /// The newest scout that looked into it.
     var scout: BoardScout?
+    /// Why the operator said its pull request is ready to merge, while that still holds.
+    var readyToMerge: String?
     var sessions: [BoardSession]
     var pullRequests: [BoardPullRequest]
 }
@@ -265,6 +279,7 @@ extension AppStore {
             suggested: operatorState.suggestion(for: task.id)?.reason,
             readiness: boardReadiness(task),
             scout: boardScout(task, detailed: detailed),
+            readyToMerge: mergeableMark(task).map { "#\($0.number): \($0.reason)" },
             sessions: sessions,
             pullRequests: task.pullRequestList.map(BoardPullRequest.init))
     }
@@ -331,7 +346,7 @@ extension AppStore {
             guard let name = request.column, let column = BoardMatch.column(name, in: columns) else {
                 return .failure("No column “\(request.column ?? "")”.")
             }
-            guard project(task.projectId)?.operatorAccess == .act else {
+            guard project(task.projectId)?.operatorAccess.movesCards == true else {
                 return .failure("Moving cards in this space needs “Suggest and move cards” (Edit space, Operator). Suggest it instead.")
             }
             guard task.status != column.id else { return BoardReply(ok: true, task: boardTask(task, detailed: false)) }
@@ -394,6 +409,43 @@ extension AppStore {
             case .failure(let failure): return failure.reply
             case .success(let task): return await startScout(task, question: request.text ?? "", repository: request.repo)
             }
+
+        case .queue:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return await operatorQueue(task, repository: request.repo)
+            }
+
+        case .ask:
+            guard let kind = request.kind.flatMap(PullRequestAsk.init(rawValue:)) else {
+                return .failure("Ask checks, conflict, feedback or approved.")
+            }
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return await operatorAsk(task, kind: kind, number: request.pr)
+            }
+
+        case .pr:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return await operatorReadPullRequest(task, number: request.pr)
+            }
+
+        case .mergeable:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return operatorMergeable(task, number: request.pr, reason: request.text ?? "")
+            }
+
+        case .escalate:
+            var task: TaskItem?
+            if request.task != nil {
+                switch find(request.task) {
+                case .failure(let failure): return failure.reply
+                case .success(let found): task = found
+                }
+            }
+            return operatorEscalate(task, reason: request.text ?? "")
         }
     }
 
