@@ -164,7 +164,7 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   runs `gh pr ready`, never writes to a tracker and never answers a session's question.
 - After a merge (`OperatorProduction.swift`), a space with `Project.deployRule` has its merged pull
   requests followed to production on the Mac running the operator (`OperatorState.deploys`, never
-  synced): at merge, once every workflow in `deployWorkflows` succeeded on a commit containing the
+  synced): at merge, once every workflow in the repository's `Repository.deployWorkflows` succeeded on a commit containing the
   merge (`gh run list` and the compare API, read only), or when the user presses Mark Deployed.
   That is the `deployed` news; `board verify` then starts a verifier, which is an `OperatorScout`
   with `pullRequest` set (same limit, same cleanup, `verify-…` worktree) and the user's
@@ -224,6 +224,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   (`Project.sessionRunner` / `sessionAgent`), then app default. `gh` and `git` calls live in
   `GitHub.swift`, not in a runner. `Project.orcaRepoIds` are Orca's own ids and mean nothing to
   another runner; other runners' ticked repositories are in `Project.runnerRepoIds`.
+- Repositories are records of their own (`Repositories.swift`), synced as `repo:<owner/name>`
+  lowercased, so two Macs adding the same one agree: account, base branch, deploy workflows and
+  verification notes. A space lists the ones it works in (`Project.repositoryKeys`); `owns` is a
+  listed slug, the space's `githubOrg`, or an old per-runner tick (kept for folders with no GitHub
+  remote and for older builds). A runner's checkout is found by its slug; where a runner lists two,
+  the one chosen in the Repositories window is in `repositories.json` beside `data.json`, with the
+  checkout path, this Mac only. Code that picks among a space's checkouts goes through
+  `spaceRepos`, and a session's account and base branch through `launchSettings`. Each Mac turns
+  its ticks into records once (`convertRepositoriesIfNeeded`, after the runners first answer).
 - A session whose turn ended with a shell or a monitor still running is `monitoring`, not
   `working` (Orca's `workingMode`; `SessionStatus.isBusy` is either). Like a working one it holds
   its queue slot, cannot be removed and tells nothing when it gets there; like a stopped one its

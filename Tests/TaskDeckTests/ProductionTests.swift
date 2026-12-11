@@ -55,27 +55,10 @@ final class ProductionTests: XCTestCase {
         project.operatorLevel = "work"
         XCTAssertTrue(project.verifierMayRunCommands)
         project.deployRule = "workflows"
-        project.deployWorkflows = " deploy, deploy-us ,"
         XCTAssertEqual(project.deploy, .workflows)
-        XCTAssertEqual(project.deployWorkflowNames, ["deploy", "deploy-us"])
+        XCTAssertEqual(Repository(slug: "o/a", deployWorkflows: " deploy, deploy-us ,").workflowNames, ["deploy", "deploy-us"])
         project.deployRule = "later"
         XCTAssertEqual(project.deploy, .off)
-    }
-
-    func testRepositoriesHaveTheirOwnWorkflowsAndNotes() {
-        var project = Project(name: "S")
-        project.deployWorkflows = "deploy"
-        project.verifyInstructions = "Check the logs."
-        project.repositories = [SpaceRepository(slug: "o/api", deployWorkflows: "tf-deploy, tf-deploy-us", verifyNotes: "Call /health."),
-                                SpaceRepository(slug: "o/docs")]
-        XCTAssertEqual(project.workflowNames(for: "O/API"), ["tf-deploy", "tf-deploy-us"])
-        XCTAssertEqual(project.workflowNames(for: "o/docs"), ["deploy"])
-        XCTAssertEqual(project.workflowNames(for: "o/other"), ["deploy"])
-        XCTAssertEqual(project.verifyText(for: "o/api"), "Check the logs.\n\nFor o/api: Call /health.")
-        XCTAssertEqual(project.verifyText(for: "o/docs"), "Check the logs.")
-        project.verifyInstructions = nil
-        XCTAssertNil(project.verifyText(for: "o/docs"))
-        XCTAssertEqual(project.verifyText(for: "o/api"), "For o/api: Call /health.")
     }
 
     func testOldOperatorStateLoadsWithoutDeploys() throws {

@@ -154,7 +154,7 @@ extension AppStore {
         } catch {
             return .failure("\(runner.label) did not list its repositories: \(error.localizedDescription)")
         }
-        let owned = project.map { p in repos.filter(p.owns) } ?? []
+        let owned = spaceRepos(project, among: repos)
 
         var detail: TicketDetail?
         if let project, TicketFetcher.canFetch(project: project, task: task) {
@@ -186,12 +186,13 @@ extension AppStore {
             relations = (try? await TicketRelations.fetch(project: project, task: task)) ?? []
         }
         let prompt = OperatorScouts.prompt(task: task, project: project, detail: detail, relations: relations, question: text)
+        let settings = launchSettings(project, repo: repo)
         let session: AgentSession
         do {
             session = try await runner.start(SessionLaunch(
                 repo: repo, name: OperatorScouts.sessionName(), agent: agent(for: project, runner: runner), prompt: prompt,
                 comment: "TaskDeck scout: \(Self.label(task))", home: project?.claudeHome ?? "",
-                githubAccount: project?.githubAccount ?? "", readOnly: true))
+                githubAccount: settings.account, readOnly: true, baseBranch: settings.base))
         } catch {
             return .failure("\(runner.label) could not start the scout: \(error.localizedDescription)")
         }

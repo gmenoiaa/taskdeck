@@ -148,7 +148,7 @@ extension AppStore {
         let project = project(task.projectId)
         let runner = runner(for: project)
         guard let repos = try? await runner.repos() else { return .failure(BoardFailure("\(runner.label) did not list its repositories.")) }
-        let owned = project.map { p in repos.filter(p.owns) } ?? []
+        let owned = spaceRepos(project, among: repos)
         let names = owned.map(\.name).sorted().joined(separator: ", ")
         if let wanted = wanted?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty {
             guard let repo = owned.first(where: { $0.name.caseInsensitiveCompare(wanted) == .orderedSame || $0.slug?.caseInsensitiveCompare(wanted) == .orderedSame }) else {

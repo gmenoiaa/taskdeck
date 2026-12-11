@@ -121,7 +121,7 @@ extension AppStore {
                 }
             }
 
-            let owned = project.map { p in repos.filter(p.owns) } ?? []
+            let owned = spaceRepos(project, among: repos)
             var repo = repos.first { $0.id == task.queueRepoId }
             if repo == nil { repo = Sessions.inferRepository(task: task, detail: detail, among: owned) }
             if repo == nil, agentQueueAskClaude, let detail, owned.count > 1 {
@@ -141,12 +141,13 @@ extension AppStore {
             guard self.task(task.id)?.status == column.id else { continue }
             let name = Sessions.worktreeName(ref: task.ref, title: detail?.subject ?? task.title)
             let comment = [task.displayRef, task.title].filter { !$0.isEmpty }.joined(separator: " ")
+            let settings = launchSettings(project, repo: repo)
             do {
                 var session = try await runner.start(SessionLaunch(
                     repo: repo, name: name, agent: agent(for: project, runner: runner),
                     prompt: Sessions.prompt(task: task, project: project, detail: detail), comment: comment,
-                    home: project?.claudeHome ?? "", githubAccount: project?.githubAccount ?? "",
-                    unattended: agentQueueSkipPermissions))
+                    home: project?.claudeHome ?? "", githubAccount: settings.account,
+                    unattended: agentQueueSkipPermissions, baseBranch: settings.base))
                 session.queued = true
                 started(session, for: task.id)
                 free -= 1

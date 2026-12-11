@@ -6,6 +6,10 @@ import Observation
 @Observable
 final class AppStore {
     var projects: [Project] = []
+    /// The repositories spaces point to (`Repositories.swift`), synced as records of their own.
+    var repositories: [Repository] = []
+    /// This Mac's side of them: checkout paths and chosen clones (`repositories.json`).
+    var localRepositories: [String: LocalRepository] = LocalRepositories.load()
     var tasks: [TaskItem] = []
     var goals: [Goal] = []
     var columns: [BoardColumn] = BoardColumn.defaults
@@ -201,6 +205,7 @@ final class AppStore {
         var hosts: [String: HostState]?
         var queueHost: String?
         var backgroundHost: String?
+        var repositories: [Repository]? = nil
     }
 
     /// Stamps of the synced records, and the records as last saved, to see what a save changes.
@@ -535,6 +540,7 @@ final class AppStore {
         syncMeta = snap.sync ?? SyncMeta()
         savedRecords = snap.syncRecords()
         projects = snap.projects
+        repositories = snap.repositories ?? []
         tasks = snap.tasks
         if let saved = snap.columns, !saved.isEmpty { columns = saved }
         adoptOrphans()
@@ -631,6 +637,7 @@ final class AppStore {
         snap.hosts = allHosts.isEmpty ? nil : allHosts
         snap.queueHost = queueHost
         snap.backgroundHost = backgroundHost
+        snap.repositories = repositories.isEmpty ? nil : repositories
         snap.schema = SyncSchema.current
         snap.sync = syncMeta
         return snap
@@ -1110,7 +1117,16 @@ final class AppStore {
             let ids = projects[p].repoIds(on: runner)
             // Last used last: the start sheet preselects it next time.
             projects[p].setRepoIds(ids.filter { $0 != repoId } + [repoId], on: runner)
-            projects[p].githubAccount = githubAccount.isEmpty ? nil : githubAccount
+            // And the repository itself, by name, so every runner and every Mac count it as the space's.
+            if let slug = knownRepos.first(where: { $0.runner == runner && $0.id == repoId })?.slug, Repository.isSlug(slug) {
+                if repository(slug) == nil { repositories.append(Repository(slug: slug)); repositories.sort { $0.id < $1.id } }
+                if !projects[p].lists(slug) { projects[p].repositoryKeys = (projects[p].repositoryKeys ?? []) + [Repository.key(slug)] }
+            }
+            // A repository's own account is that repository's, not the space's.
+            let repoAccount = knownRepos.first { $0.runner == runner && $0.id == repoId }.flatMap { repository($0.slug)?.account }
+            if repoAccount == nil || repoAccount != githubAccount {
+                projects[p].githubAccount = githubAccount.isEmpty ? nil : githubAccount
+            }
             if let claudeHome { projects[p].claudeHome = claudeHome.isEmpty ? nil : claudeHome }
         }
         save()
@@ -1166,6 +1182,7 @@ final class AppStore {
             }
             knownRepos = repos
             knownReposAt = Date()
+            convertRepositoriesIfNeeded()
         }
         link(trees, spaces: spaces)
         await readTranscripts(trees)
