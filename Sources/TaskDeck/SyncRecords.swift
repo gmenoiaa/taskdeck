@@ -139,7 +139,7 @@ extension AppStore.Snapshot {
 
     var said: SaidNotices { SaidNotices(standup: standupRemindedAt, unlogged: unloggedRemindedAt) }
 
-    /// Every record that follows the user, by key: "task:<id>", "space:<id>", "goal:<id>",
+    /// Every record that follows the user, by key: "task:<id>", "space:<id>", "repo:<owner/name>", "goal:<id>",
     /// "standup:<space id>", "columns", "settings", "said" and "assigned".
     func syncRecords() -> [String: Data] {
         var out: [String: Data] = [:]
@@ -148,6 +148,7 @@ extension AppStore.Snapshot {
         }
         for task in tasks { put("task:\(task.id.uuidString)", task.synced) }
         for space in projects { put("space:\(space.id.uuidString)", space.synced) }
+        for repository in repositories ?? [] { put("repo:\(repository.id)", repository) }
         for goal in goals ?? [] { put("goal:\(goal.id.uuidString)", goal) }
         for (space, note) in standups ?? [:] { put("standup:\(space)", note) }
         put("columns", columns ?? [])
@@ -184,6 +185,9 @@ extension AppStore.Snapshot {
         let mergedSpaces = try values("space:", as: Project.self).map { $0.1.keepingMachineFields(of: localSpaces[$0.1.id]) }
         out.projects = Self.ordered(mergedSpaces, like: projects.map(\.id),
                                     newBy: { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending })
+
+        let mergedRepos = try values("repo:", as: Repository.self).map(\.1).sorted { $0.id < $1.id }
+        out.repositories = mergedRepos.isEmpty ? nil : mergedRepos
 
         let mergedGoals = try values("goal:", as: Goal.self).map(\.1)
         let goalList = Self.ordered(mergedGoals, like: (goals ?? []).map(\.id), newBy: { $0.createdAt < $1.createdAt })

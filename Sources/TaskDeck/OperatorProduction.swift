@@ -5,7 +5,8 @@ enum DeployRule: String, CaseIterable, Identifiable {
     case off
     /// As soon as it is merged.
     case merge
-    /// Once every workflow in `Project.deployWorkflows` ran successfully on a commit that has the merge.
+    /// Once every deploy workflow of the repository (`Repository.deployWorkflows`) ran successfully
+    /// on a commit that has the merge.
     case workflows
     /// When the user says so on the card.
     case manual
@@ -22,52 +23,20 @@ enum DeployRule: String, CaseIterable, Identifiable {
     }
 }
 
-/// A GitHub repository of a space with settings of its own, by its `owner/name`: its runner
-/// checkouts and pull requests are matched to it by that name. Synced with the space.
-struct SpaceRepository: Codable, Hashable, Identifiable {
+/// A space's repository settings before repositories were records of their own (phase 5, never
+/// released): only read to move them into `Repository`.
+struct SpaceRepository: Codable, Hashable {
     var id = UUID()
     var slug: String
-    /// Its deploy workflows, comma separated; empty uses the space's.
     var deployWorkflows: String?
-    /// Added to the space's verification instructions for this repository's merges.
     var verifyNotes: String?
-
-    var workflowNames: [String] { Project.names(deployWorkflows) }
-    var notes: String? {
-        let text = (verifyNotes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
-    }
 }
 
 extension Project {
     var deploy: DeployRule { DeployRule(rawValue: deployRule ?? "") ?? .off }
 
-    static func names(_ list: String?) -> [String] {
-        (list ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    }
-
-    var deployWorkflowNames: [String] { Self.names(deployWorkflows) }
-
-    func repository(_ slug: String) -> SpaceRepository? {
-        repositories?.first { $0.slug.caseInsensitiveCompare(slug) == .orderedSame }
-    }
-
-    /// The workflows that deploy a repository: its own, else the space's.
-    func workflowNames(for slug: String) -> [String] {
-        let own = repository(slug)?.workflowNames ?? []
-        return own.isEmpty ? deployWorkflowNames : own
-    }
-
-    /// The verification instructions for a repository: the space's, with the repository's notes.
-    func verifyText(for slug: String) -> String? {
-        let parts = [verifyText, repository(slug)?.notes.map { "For \(slug): \($0)" }].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
-    }
-
-    var verifyText: String? {
-        let text = (verifyInstructions ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
-    }
+    /// The space's instructions shared by all its repositories; each repository has its own (`Repository.verifyNotes`).
+    var verifyText: String? { Repository.text(verifyInstructions) }
 
     /// A verifier may run commands only where the space lets the operator run work.
     var verifierMayRunCommands: Bool { verifierRunsCommands == true && operatorAccess.runsWork }
@@ -104,6 +73,17 @@ struct OperatorVerification: Codable, Equatable {
 }
 
 enum OperatorProduction {
+    /// What a verifier is told to check: the space's rules for all its repositories first, then
+    /// the repository's own text; nil when there is neither, and no verifier starts.
+    static func instructions(shared: String?, own: String?, slug: String) -> String? {
+        switch (shared, own) {
+        case (nil, nil): return nil
+        case (let shared?, nil): return shared
+        case (nil, let own?): return own
+        case (let shared?, let own?): return shared + "\n\nFor \(slug):\n" + own
+        }
+    }
+
     /// Pull requests merged longer ago than this are not followed when first seen.
     static let newerThan: TimeInterval = 2 * 86400
     /// How long the workflows are watched for a merge.
@@ -199,6 +179,14 @@ struct BoardProduction: Codable, Equatable {
 }
 
 extension AppStore {
+    /// The workflows that deploy a repository.
+    func workflowNames(for slug: String) -> [String] { repository(slug)?.workflowNames ?? [] }
+
+    /// The verification instructions for a repository: the space's shared rules, then the repository's own.
+    func verifyText(_ project: Project, for slug: String) -> String? {
+        OperatorProduction.instructions(shared: project.verifyText, own: repository(slug)?.notes, slug: slug)
+    }
+
     /// The merge the card stands for: the one something last happened to (a verdict, a verifier,
     /// a deploy, the merge), so a task with pull requests in several repositories shows the one
     /// being checked rather than the newest merge.
@@ -263,7 +251,7 @@ extension AppStore {
         let due = deploys.filter { deploy in
             guard deploy.deployedAt == nil, deploy.gaveUp != true, let task = task(deploy.task),
                   let project = project(task.projectId), project.deploy == .workflows,
-                  !project.workflowNames(for: deploy.slug).isEmpty else { return false }
+                  !workflowNames(for: deploy.slug).isEmpty else { return false }
             return now.timeIntervalSince(deploy.checkedAt ?? .distantPast) >= OperatorProduction.workflowEvery
         }
         let tickets = operatorTasks.filter { task in
@@ -293,7 +281,7 @@ extension AppStore {
         var runs: [String: [GitHub.WorkflowRun]] = [:]
         var known: [String: Bool] = [:]
         if let merge {
-            for name in project.workflowNames(for: deploy.slug) {
+            for name in workflowNames(for: deploy.slug) {
                 guard let list = await GitHub.successfulRuns(slug: deploy.slug, workflow: name, branch: merge.base, account: account) else { runs = [:]; break }
                 runs[name] = list
                 for run in list where run.createdAt >= deploy.mergedAt && known[run.headSha] == nil {
@@ -310,7 +298,7 @@ extension AppStore {
             state.deploys[i].mergeCommit = commit
             if let at {
                 state.deploys[i].deployedAt = at
-                state.deploys[i].via = project.workflowNames(for: deploy.slug).joined(separator: ", ")
+                state.deploys[i].via = workflowNames(for: deploy.slug).joined(separator: ", ")
             } else if gaveUp {
                 state.deploys[i].gaveUp = true
             }
@@ -318,7 +306,7 @@ extension AppStore {
         }
         if at != nil, let updated { tellDeployed(updated, task: task) }
         if gaveUp {
-            logOperator(.board, "No deploy of #\(deploy.number) seen in \(project.workflowNames(for: deploy.slug).joined(separator: ", ")) within three days; stopped looking.", task: task.id)
+            logOperator(.board, "No deploy of #\(deploy.number) seen in \(workflowNames(for: deploy.slug).joined(separator: ", ")) within three days; stopped looking.", task: task.id)
         }
     }
 
@@ -339,7 +327,7 @@ extension AppStore {
     }
 
     private func tellDeployed(_ deploy: OperatorDeploy, task: TaskItem) {
-        let verifies = project(task.projectId)?.verifyText(for: deploy.slug) != nil
+        let verifies = project(task.projectId).map { verifyText($0, for: deploy.slug) != nil } ?? false
         operatorEvents.add(.deployed, task: BoardTaskRef(id: task.id, ref: task.displayRef, title: task.title),
                            detail: "Pull request #\(deploy.number) is in production (\(deploy.via ?? "deployed"))."
                             + (verifies ? " Check it with `verify`." : " The space has no instructions for checking it."))
@@ -364,7 +352,7 @@ extension AppStore {
             return .failure("#\(deploy.number) is not in production yet. Wait for the deployed news.")
         }
         guard let pr = task.pullRequestList.first(where: { $0.id == deploy.pullRequest }) else { return .failure("The task no longer lists #\(deploy.number).") }
-        guard let instructions = project.verifyText(for: pr.slug) else {
+        guard let instructions = verifyText(project, for: pr.slug) else {
             return .failure("This space has no instructions for checking \(pr.slug) in production (Edit space, After merge).")
         }
         let earlier = operatorState.scouts.filter { $0.pullRequest == deploy.pullRequest }
@@ -392,7 +380,7 @@ extension AppStore {
         } catch {
             return .failure("\(runner.label) did not list its repositories: \(error.localizedDescription)")
         }
-        guard let repo = repos.filter(project.owns).first(where: { $0.slug?.caseInsensitiveCompare(pr.slug) == .orderedSame })
+        guard let repo = spaceRepos(project, among: repos).first(where: { $0.slug?.caseInsensitiveCompare(pr.slug) == .orderedSame })
                 ?? repos.first(where: { $0.slug?.caseInsensitiveCompare(pr.slug) == .orderedSame }) else {
             return .failure("\(runner.label) has no checkout of \(pr.slug).")
         }
@@ -410,7 +398,7 @@ extension AppStore {
             session = try await runner.start(SessionLaunch(
                 repo: repo, name: OperatorProduction.sessionName(), agent: agent(for: project, runner: runner), prompt: prompt,
                 comment: "TaskDeck verifier: \(Self.label(task))", home: project.claudeHome ?? "",
-                githubAccount: project.githubAccount ?? "", unattended: commands && agentQueueSkipPermissions, readOnly: !commands))
+                githubAccount: launchSettings(project, repo: repo).account, unattended: commands && agentQueueSkipPermissions, readOnly: !commands))
         } catch {
             return .failure("\(runner.label) could not start the verifier: \(error.localizedDescription)")
         }

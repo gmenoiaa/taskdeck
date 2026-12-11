@@ -41,6 +41,13 @@ struct TaskDeckApp: App {
         }
         .defaultSize(width: 640, height: 480)
 
+        Window("Repositories", id: "repositories") {
+            RepositoriesView()
+                .environment(store)
+                .tint(Theme.accent)
+        }
+        .defaultSize(width: 860, height: 560)
+
         Settings {
             SettingsView()
                 .environment(store)

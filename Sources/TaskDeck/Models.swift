@@ -148,10 +148,10 @@ struct Project: Identifiable, Codable, Hashable {
     /// When a merged pull request counts as in production, for the operator's checks: a
     /// `DeployRule`. Nil is never (no verification after merge).
     var deployRule: String?
-    /// The GitHub Actions workflows that deploy, by name, comma separated, for `DeployRule.workflows`:
-    /// the default for repositories not in `repositories`.
-    var deployWorkflows: String?
-    /// The space's GitHub repositories with settings of their own (`SpaceRepository`).
+    /// The repositories the space works in, by `Repository.id` (lowercased "owner/name").
+    var repositoryKeys: [String]?
+    /// Per-space repository settings from before repositories were records of their own: read
+    /// once by `Repositories.convert`, then cleared.
     var repositories: [SpaceRepository]?
     /// How to check a change in production, in the user's words: the verifier session's instructions.
     var verifyInstructions: String?
@@ -181,13 +181,16 @@ struct Project: Identifiable, Codable, Hashable {
         }
     }
 
-    /// Whether the space has repositories ticked in any runner.
-    var hasRepositories: Bool { !repoIds.isEmpty || !(runnerRepoIds ?? [:]).values.allSatisfy(\.isEmpty) }
+    /// Whether the space has repositories, listed or ticked in any runner.
+    var hasRepositories: Bool {
+        !(repositoryKeys ?? []).isEmpty || !repoIds.isEmpty || !(runnerRepoIds ?? [:]).values.allSatisfy(\.isEmpty)
+    }
 
-    /// The space's repositories among those a runner has: the ticked ones plus every repository of
-    /// its GitHub organisation, so one added later belongs to the space without another step.
+    /// The space's repositories among those a runner has: the ones it lists by `owner/name`, the
+    /// ones ticked in that runner on this Mac (folders with no GitHub remote, and older data), and
+    /// every repository of its GitHub organisation, so one added later belongs without another step.
     func owns(_ repo: SessionRepo) -> Bool {
-        if repoIds(on: repo.runner).contains(repo.id) { return true }
+        if lists(repo.slug) || repoIds(on: repo.runner).contains(repo.id) { return true }
         guard let org = githubOrg, !org.isEmpty, let owner = repo.owner else { return false }
         return owner.caseInsensitiveCompare(org) == .orderedSame
     }
@@ -690,6 +693,7 @@ extension LinkResolver {
             if !own.isEmpty, path.starts(with: own) { return true }
             guard space.kind == .github, let owner = path.first else { return false }
             if let org = space.githubOrg?.lowercased(), !org.isEmpty, org == owner { return true }
+            if path.count >= 2, space.lists("\(owner)/\(path[1])") { return true }
             return path.count >= 2 && space.createTarget?.lowercased() == "\(owner)/\(path[1])"
         }
         return named ?? spaces.first { $0.id == preferring } ?? spaces.first

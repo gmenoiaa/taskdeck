@@ -31,7 +31,9 @@ enum PullRequestLinks {
         if top.count > 1 {
             let owner = pr.slug.split(separator: "/").first.map(String.init) ?? ""
             top = top.filter { task in
-                guard let org = spaces.first(where: { $0.id == task.projectId })?.githubOrg, !org.isEmpty else { return false }
+                guard let space = spaces.first(where: { $0.id == task.projectId }) else { return false }
+                if space.lists(pr.slug) { return true }
+                guard let org = space.githubOrg, !org.isEmpty else { return false }
                 return org.caseInsensitiveCompare(owner) == .orderedSame
             }
         }

@@ -181,28 +181,15 @@ struct ProjectEditor: View {
                             Text("Default (\(AgentKind.label(store.sessionAgent)))").tag("")
                             ForEach(AgentKind.all, id: \.id) { Text($0.label).tag($0.id) }
                         }
-                        let runner = store.runner(for: project)
-                        SpaceRepositories(
-                            runner: runner,
-                            selection: Binding(get: { project.repoIds(on: runner.id) }, set: { project.setRepoIds($0, on: runner.id) }),
-                            organisation: Binding(get: { project.githubOrg ?? "" },
-                                                  set: { project.githubOrg = $0.isEmpty ? nil : $0 }))
                         TextField("Claude home", text: Binding(get: { project.claudeHome ?? "" }, set: { project.claudeHome = $0 }),
                                   prompt: Text("~/.claude (default)"))
                         GitHubAccountPicker(selection: Binding(get: { project.githubAccount ?? "" },
                                                                set: { project.githubAccount = $0.isEmpty ? nil : $0 }))
-                        Text("The agent is preselected when you start a session from one of this space's tasks, and the agent queue uses it. The repositories are offered first, and their worktrees named after a ticket show on that task. Sessions also use the directory Claude Code keeps its settings, MCP servers and logs in, and the account the agent's gh commands run as.")
+                        Text("The agent is preselected when you start a session from one of this space's tasks, and the agent queue uses it. The space's repositories (below) are offered first, and their worktrees named after a ticket show on that task. Sessions also use the directory Claude Code keeps its settings, MCP servers and logs in, and the account the agent's gh commands run as.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Section("Repositories") {
-                        SpaceRepositoryList(
-                            repositories: Binding(get: { project.repositories ?? [] },
-                                                  set: { project.repositories = $0.isEmpty ? nil : $0 }),
-                            known: Array(Set(store.tasks.filter { $0.projectId == project.id }
-                                .flatMap(\.pullRequestList).map(\.slug))).sorted(),
-                            showsWorkflows: true)
-                        Text("The space's GitHub repositories, by owner/name, with settings of their own: the workflows that deploy each one to production and notes on how to check it there (used by After merge, below). Synced with the space to your other Macs.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        SpaceRepositoryChecklist(project: $project)
                     }
                     Section("Operator") {
                         Picker("Operator", selection: Binding(get: { project.operatorAccess },
@@ -218,32 +205,16 @@ struct ProjectEditor: View {
                                                                     set: { project.deployRule = $0 == .off ? nil : $0.rawValue })) {
                                 ForEach(DeployRule.allCases) { Text($0.label).tag($0) }
                             }
-                            if project.deploy == .workflows {
-                                TextField("Workflows", text: Binding(get: { project.deployWorkflows ?? "" },
-                                                                     set: { project.deployWorkflows = $0.isEmpty ? nil : $0 }),
-                                          prompt: Text("deploy, deploy-us"))
-                            }
                             if project.deploy != .off {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("How to check a change in production")
-                                    ZStack(alignment: .topLeading) {
-                                        TextEditor(text: Binding(get: { project.verifyInstructions ?? "" },
-                                                                 set: { project.verifyInstructions = $0.isEmpty ? nil : $0 }))
-                                            .font(.callout)
-                                            .frame(minHeight: 70)
-                                        if (project.verifyInstructions ?? "").isEmpty {
-                                            Text("For example: which logs or dashboards to look at, which endpoints to call (GET only), how to tell which version is deployed.")
-                                                .font(.callout).foregroundStyle(.tertiary)
-                                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                                .allowsHitTesting(false)
-                                        }
-                                    }
-                                }
+                                LabeledTextEditor(label: "For every repository in this space",
+                                                  text: Binding(get: { project.verifyInstructions ?? "" },
+                                                                set: { project.verifyInstructions = $0.isEmpty ? nil : $0 }),
+                                                  placeholder: "Rules for every verifier here, for example: read only, GET requests only, use the logs skill for errors.")
                                 Toggle("Let the verifier run commands", isOn: Binding(get: { project.verifierRunsCommands ?? false },
                                                                                       set: { project.verifierRunsCommands = $0 ? true : nil }))
                                     .disabled(project.operatorAccess != .work)
                             }
-                            Text("When a merged pull request of this space counts as in production: once merged, once every workflow named (GitHub Actions, comma separated) ran successfully on the branch it was merged into, on a commit with the merge, or when you press Mark Deployed on the card. A repository listed under Repositories uses its own workflows when it has them, else the space's (leave the space's empty to follow only listed repositories), and its notes are added to the instructions for its merges. Then the operator can start a verifier session that checks it in production, following the instructions above (how to tell what is deployed, which logs, endpoints or dashboards to look at). The verifier gets the ticket, the pull request and these instructions, never the task's notes. It runs read-only, like a scout, unless you let it run commands, which needs “Run work” and uses the agent queue's permission setting: then it is a full session on your account, told only to read. A failed check sends you an Operator notification.")
+                            Text("When a merged pull request of this space counts as in production: once merged, once every deploy workflow of its repository ran successfully on the branch it was merged into, on a commit with the merge, or when you press Mark Deployed on the card. Each repository's workflows and its own “How to check a change in production” are set in the Repositories window (Window, Repositories); a repository with no workflows is not followed. Then the operator can start a verifier session that checks it in production: it gets the ticket, the pull request, the text above (shared by every repository here) and the repository's own, never the task's notes. With neither text, no verifier starts. It runs read-only, like a scout, unless you let it run commands, which needs “Run work” and uses the agent queue's permission setting: then it is a full session on your account, told only to read. A failed check sends you an Operator notification.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -411,68 +382,5 @@ struct StandupSection: View {
                 }
             }
         }
-    }
-}
-
-/// The space's GitHub repositories with deploy workflows and verification notes of their own.
-struct SpaceRepositoryList: View {
-    @Binding var repositories: [SpaceRepository]
-    /// Repositories this space's pull requests are in, offered first.
-    let known: [String]
-    let showsWorkflows: Bool
-    @State private var adding = ""
-
-    var body: some View {
-        ForEach($repositories) { $repo in
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(repo.slug).font(.callout.weight(.medium))
-                    Spacer()
-                    Button {
-                        repositories.removeAll { $0.id == repo.id }
-                    } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless)
-                        .help("Remove \(repo.slug) from the list; it then uses the space's settings")
-                }
-                if showsWorkflows {
-                    TextField("Workflows", text: Binding(get: { repo.deployWorkflows ?? "" },
-                                                         set: { repo.deployWorkflows = $0.isEmpty ? nil : $0 }),
-                              prompt: Text("The space's workflows"))
-                }
-                TextField("Notes", text: Binding(get: { repo.verifyNotes ?? "" },
-                                                 set: { repo.verifyNotes = $0.isEmpty ? nil : $0 }),
-                          prompt: Text("How to check this repository, added to the instructions"), axis: .vertical)
-                    .lineLimit(1...4)
-            }
-            .padding(.vertical, 2)
-        }
-        HStack {
-            TextField("Repository", text: $adding, prompt: Text("owner/name"))
-                .onSubmit(add)
-            let offered = known.filter { slug in !repositories.contains { $0.slug.caseInsensitiveCompare(slug) == .orderedSame } }
-            if !offered.isEmpty {
-                Menu {
-                    ForEach(offered, id: \.self) { slug in
-                        Button(slug) { adding = slug; add() }
-                    }
-                } label: { Image(systemName: "chevron.down") }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Repositories this space's pull requests are in")
-            }
-            Button("Add", action: add).disabled(!valid(adding))
-        }
-    }
-
-    private func valid(_ text: String) -> Bool {
-        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: "/")
-        return parts.count == 2 && !parts.contains { $0.contains(" ") }
-    }
-
-    private func add() {
-        let slug = adding.trimmingCharacters(in: .whitespaces)
-        guard valid(slug), !repositories.contains(where: { $0.slug.caseInsensitiveCompare(slug) == .orderedSame }) else { return }
-        repositories.append(SpaceRepository(slug: slug))
-        adding = ""
     }
 }

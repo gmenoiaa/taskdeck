@@ -1309,7 +1309,7 @@ private struct QueueRepositoryPicker: View {
 
     var body: some View {
         let project = store.project(task.projectId)
-        let own = repos.filter { project?.owns($0) ?? false }
+        let own = store.spaceRepos(project, among: repos)
         let others = repos.filter { !(project?.owns($0) ?? false) }
         VStack(alignment: .leading, spacing: 8) {
             Text("Repository for \(task.displayRef.isEmpty ? "this task" : task.displayRef)").font(.headline)

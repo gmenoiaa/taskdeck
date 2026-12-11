@@ -19,9 +19,11 @@ enum SyncSchema {
     //    `autoAskApproved`, `autoAskMerged`), in the user's own words (`askMessages`).
     // 8: a space says whether an operator session may see it (`Project.operatorLevel`).
     // 9: a space says how to know a merge reached production and how to check it there
-    //    (`Project.deployRule`, `deployWorkflows`, `verifyInstructions`, `verifierRunsCommands`), with
-    //    workflows and notes per repository (`Project.repositories`).
-    static let current = 9
+    //    (`Project.deployRule`, `verifyInstructions`, `verifierRunsCommands`).
+    // 10: repositories are records of their own ("repo:<owner/name>", `Repository`), and a space
+    //    lists the ones it works in (`Project.repositoryKeys`). `Project.verifyInstructions` becomes
+    //    the part shared by the space's repositories; each has its own (`Repository.verifyNotes`).
+    static let current = 10
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

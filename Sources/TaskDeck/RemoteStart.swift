@@ -159,13 +159,14 @@ extension AppStore {
         guard let repo else {
             throw ToolFailure.failed("\(runner.label) on \(machineName) does not have \(request.repoSlug ?? request.repoName).")
         }
-        var base: String?
+        let settings = launchSettings(project, repo: repo)
+        var base = settings.base
         if let number = request.pullRequest {
-            base = try await GitHub.fetchPullRequest(number, in: repo.path, account: account)
+            base = try await GitHub.fetchPullRequest(number, in: repo.path, account: settings.account)
         }
         var session = try await runner.start(SessionLaunch(
             repo: repo, name: request.name, agent: agent, prompt: request.prompt, comment: request.comment,
-            home: project?.claudeHome ?? "", githubAccount: account, baseBranch: base))
+            home: project?.claudeHome ?? "", githubAccount: settings.account, baseBranch: base))
         session.request = request.id
         return (session, repo.id)
     }

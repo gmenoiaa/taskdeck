@@ -55,8 +55,7 @@ struct StartSessionView: View {
     }
     /// The space's own repositories come first in the list; the rest stay reachable below them.
     private var spaceRepos: [SessionRepo] {
-        guard let project else { return [] }
-        return repos.filter(project.owns)
+        store.spaceRepos(project, among: repos)
     }
     private var otherRepos: [SessionRepo] {
         guard let project else { return repos }
@@ -202,6 +201,10 @@ struct StartSessionView: View {
                         ForEach(Runners.all, id: \.id) { Text($0.label).tag($0.id) }
                     }
                     .onChange(of: runnerId) { Task { await runnerChanged() } }
+                    .onChange(of: repoId) {
+                        // A repository with an account of its own starts with that account.
+                        if let account = store.repository(repos.first { $0.id == repoId }?.slug)?.account { githubAccount = account }
+                    }
                 }
                 Picker("Repository", selection: $repoId) {
                     if repoId.isEmpty { Text(loading ? "Loading…" : "Choose…").tag("") }
@@ -443,7 +446,8 @@ struct StartSessionView: View {
             let agent = agentKind
             let session = try await runner.start(SessionLaunch(
                 repo: repo, name: name.trimmingCharacters(in: .whitespaces), agent: agent,
-                prompt: prompt, comment: comment, home: takesHome ? homeTyped : "", githubAccount: githubAccount))
+                prompt: prompt, comment: comment, home: takesHome ? homeTyped : "", githubAccount: githubAccount,
+                baseBranch: store.repository(repo.slug)?.base))
             // A session that took no home says nothing about the project's Claude home, so it is left as it was.
             store.addSession(session, to: taskId, repoId: repo.id, claudeHome: takesHome ? homeTyped : nil,
                              githubAccount: githubAccount)
@@ -475,122 +479,6 @@ extension StartSessionView {
         if panel.runModal() == .OK, let url = panel.url {
             parent = (url.path as NSString).abbreviatingWithTildeInPath
         }
-    }
-}
-
-/// Ticks the repositories that belong to a space, among those of the runner its sessions start in.
-/// Each runner has ids of its own, so the ticks are kept per runner.
-struct SpaceRepositories: View {
-    let runner: any SessionRunner
-    @Binding var selection: [String]
-    /// The organisation whose repositories all belong to the space; empty for none.
-    @Binding var organisation: String
-    @State private var repos: [SessionRepo] = []
-    @State private var search = ""
-    /// The GitHub organisation shown; empty for all of them.
-    @State private var owner = ""
-    @State private var failure: String?
-    @State private var loaded = false
-
-    private var owners: [String] {
-        Set(repos.compactMap(\.owner)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
-    private var shown: [SessionRepo] {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        return repos.filter { repo in
-            (owner.isEmpty || repo.owner == owner)
-                && (query.isEmpty || repo.name.localizedCaseInsensitiveContains(query))
-        }
-    }
-    private var allShownTicked: Bool { shown.allSatisfy { selection.contains($0.id) } }
-    /// Saved ids that the runner no longer lists. Shown so they can be removed instead of lingering unseen.
-    private var missing: [String] {
-        loaded && failure == nil ? selection.filter { id in !repos.contains { $0.id == id } } : []
-    }
-
-    private func included(_ repo: SessionRepo) -> Bool {
-        !organisation.isEmpty && repo.owner?.caseInsensitiveCompare(organisation) == .orderedSame
-    }
-
-    var body: some View {
-        if owners.count > 0 || !organisation.isEmpty {
-            Picker("GitHub organisation", selection: $organisation) {
-                Text("None").tag("")
-                ForEach(owners.contains(organisation) || organisation.isEmpty ? owners : owners + [organisation],
-                        id: \.self) { Text($0).tag($0) }
-            }
-            .help("Every \(runner.label) repository of this organisation belongs to the space, including ones added later.")
-        }
-        LabeledContent("Repositories") {
-            VStack(alignment: .leading, spacing: 6) {
-                if let failure {
-                    Text(failure).font(.caption).foregroundStyle(.red)
-                } else if !loaded {
-                    ProgressView().controlSize(.small)
-                } else if repos.isEmpty {
-                    Text("\(runner.label) has no repositories yet. Add one when you start a session.").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    if owners.count > 1 {
-                        HStack(spacing: 6) {
-                            Picker("Organisation", selection: $owner) {
-                                Text("All organisations").tag("")
-                                ForEach(owners, id: \.self) { Text($0).tag($0) }
-                            }
-                            .labelsHidden()
-                            // Only with an organisation chosen: ticking every repository there is is never wanted.
-                            if !owner.isEmpty, !shown.isEmpty {
-                                Button(allShownTicked ? "Untick all" : "Tick all") { tickShown(!allShownTicked) }
-                                    .controlSize(.small)
-                            }
-                        }
-                    }
-                    if repos.count > 8 {
-                        TextField("Filter", text: $search, prompt: Text("Filter by name"))
-                            .textFieldStyle(.roundedBorder).labelsHidden()
-                    }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(shown) { repo in
-                                if included(repo) {
-                                    Toggle(repo.name, isOn: .constant(true)).toggleStyle(.checkbox).disabled(true)
-                                        .help("Included by the space's organisation.")
-                                } else {
-                                    Toggle(repo.name, isOn: binding(repo.id)).toggleStyle(.checkbox)
-                                }
-                            }
-                            ForEach(missing, id: \.self) { id in
-                                Toggle("No longer in \(runner.label)", isOn: binding(id)).toggleStyle(.checkbox)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(height: 110)
-                }
-            }
-            .frame(maxWidth: 260, alignment: .leading)
-        }
-        // Again when the space is moved to another runner in the same editor.
-        .task(id: runner.id) {
-            loaded = false
-            failure = nil
-            do { repos = try await runner.repos() } catch { repos = []; failure = error.localizedDescription }
-            loaded = true
-        }
-    }
-
-    private func tickShown(_ on: Bool) {
-        let ids = shown.map(\.id)
-        selection.removeAll { ids.contains($0) }
-        if on { selection += ids }
-    }
-
-    private func binding(_ id: String) -> Binding<Bool> {
-        Binding(get: { selection.contains(id) },
-                set: { on in
-                    if on { if !selection.contains(id) { selection.append(id) } }
-                    else { selection.removeAll { $0 == id } }
-                })
     }
 }
 
