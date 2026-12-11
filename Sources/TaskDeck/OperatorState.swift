@@ -20,6 +20,22 @@ struct OperatorState: Codable, Equatable {
     /// Suggestions the user dismissed, by task id string, with the column it was in then. The
     /// same task is not suggested again until it has moved.
     var dismissed: [String: String] = [:]
+    /// The operator's verdicts on whether tasks can start.
+    var readiness: [OperatorReadiness] = []
+    /// Read-only sessions the operator started to look into a task, newest last.
+    var scouts: [OperatorScout] = []
+
+    init() {}
+
+    /// By hand so that a file written before a field existed still loads, session included.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        session = try c.decodeIfPresent(AgentSession.self, forKey: .session)
+        suggestions = try c.decodeIfPresent([OperatorSuggestion].self, forKey: .suggestions) ?? []
+        dismissed = try c.decodeIfPresent([String: String].self, forKey: .dismissed) ?? [:]
+        readiness = try c.decodeIfPresent([OperatorReadiness].self, forKey: .readiness) ?? []
+        scouts = try c.decodeIfPresent([OperatorScout].self, forKey: .scouts) ?? []
+    }
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator-state.json") }
 
@@ -35,14 +51,20 @@ struct OperatorState: Codable, Equatable {
     }
 
     func suggestion(for task: UUID) -> OperatorSuggestion? { suggestions.first { $0.task == task } }
+    func readiness(for task: UUID) -> OperatorReadiness? { readiness.first { $0.task == task } }
+    /// The task's newest scout.
+    func scout(for task: UUID) -> OperatorScout? { scouts.last { $0.task == task } }
 
     /// Keeps only what still applies: a suggestion while its task is in the same column, a
-    /// dismissal until the task moves. `columns` is each task's column; a task missing from it
+    /// dismissal until the task moves, a verdict while the task is shared. Scouts stay: their
+    /// checkouts are still to be removed. `columns` is each task's column; a task missing from it
     /// is gone, archived or no longer shared.
     func pruned(columns: [UUID: String]) -> OperatorState {
         var copy = self
         copy.suggestions = suggestions.filter { columns[$0.task] == $0.column }
         copy.dismissed = dismissed.filter { key, column in UUID(uuidString: key).flatMap { columns[$0] } == column }
+        // A verdict stays while the task is on the board, out of date once it moves.
+        copy.readiness = readiness.filter { columns[$0.task] != nil }
         return copy
     }
 }

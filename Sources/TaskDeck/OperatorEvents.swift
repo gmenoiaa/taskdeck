@@ -15,6 +15,10 @@ struct OperatorEvent: Codable, Equatable {
         case checksFailed, feedback, approved, conflict, merged, closed
         /// The agent queue has a free slot again.
         case queueFree
+        /// A readiness verdict went out of date: the card moved or its ticket changed.
+        case readinessStale
+        /// A scout session finished; `show` has its whole answer.
+        case scoutDone
     }
 
     var seq: Int
@@ -163,6 +167,8 @@ extension AppStore {
     /// Looks at the board and records what changed since the last look. `quiet` are tasks the
     /// operator itself just changed: their new state is taken in without telling it back.
     func observeOperatorBoard(quiet: Set<UUID> = []) {
+        // Scouts are followed even with nobody waiting: their answer is kept for the next look.
+        if BoardAccess.enabled { trackScouts() }
         // Nobody to tell: no operator and nobody waiting. The first look after that only sets the baseline.
         guard BoardAccess.enabled, operatorState.session != nil || operatorWaits > 0 else {
             operatorEvents.baseline = nil
@@ -185,6 +191,7 @@ extension AppStore {
             }
             operatorEvents.freeSlots = free
         }
+        checkReadiness()
         pruneOperatorSuggestions()
     }
 

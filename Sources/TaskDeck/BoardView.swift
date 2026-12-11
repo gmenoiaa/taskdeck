@@ -1558,6 +1558,9 @@ struct TaskCard: View {
         if let suggestion = store.operatorState.suggestion(for: task.id), !task.archived {
             SuggestionBadge(suggestion: suggestion)
         }
+        if !task.archived {
+            ReadinessBadge(task: task)
+        }
         if task.startRequest != nil {
             StartRequestBadge(task: task)
         }

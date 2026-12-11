@@ -178,10 +178,14 @@ struct AgentKind: Hashable, Sendable {
     let homeVariable: String?
     /// The flag that lets it work without stopping for permission; nil when it has none.
     let unattendedFlag: String?
+    /// The flags that keep it from changing anything: it reads, runs read-only commands and answers.
+    let readOnlyFlags: [String]
 
     static let claude = AgentKind(id: "claude", label: "Claude", homeVariable: "CLAUDE_CONFIG_DIR",
-                                  unattendedFlag: "--dangerously-skip-permissions")
-    static let codex = AgentKind(id: "codex", label: "Codex", homeVariable: nil, unattendedFlag: nil)
+                                  unattendedFlag: "--dangerously-skip-permissions",
+                                  readOnlyFlags: ["--permission-mode", "plan"])
+    static let codex = AgentKind(id: "codex", label: "Codex", homeVariable: nil, unattendedFlag: nil,
+                                 readOnlyFlags: ["--sandbox", "read-only"])
     static let all = [claude, codex]
 
     static func find(_ id: String) -> AgentKind? { all.first { $0.id == id } }
@@ -190,7 +194,7 @@ struct AgentKind: Hashable, Sendable {
     /// The shell line that starts the agent with its environment and the prompt as first message.
     /// The prompt travels in a file: ticket text has quotes and newlines that a typed command would mangle.
     /// The line reads the file into a variable and deletes it before the agent starts.
-    func launchLine(home: String, account: String, prompt: String, unattended: Bool) throws -> String {
+    func launchLine(home: String, account: String, prompt: String, unattended: Bool, readOnly: Bool = false) throws -> String {
         var environment = ""
         if !home.isEmpty, let homeVariable {
             guard let directory = Sessions.resolvedHome(home) else {
@@ -198,7 +202,9 @@ struct AgentKind: Hashable, Sendable {
             }
             environment += "\(homeVariable)=\(Sessions.shellQuoted(directory)) "
         }
-        let flags = unattended ? unattendedFlag.map { " \($0)" } ?? "" : ""
+        // Read-only wins: a session that must not change anything is never also told to skip asking.
+        let flags = readOnly ? readOnlyFlags.map { " \($0)" }.joined()
+            : unattended ? unattendedFlag.map { " \($0)" } ?? "" : ""
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("taskdeck-prompt-\(UUID().uuidString).txt")
         try prompt.write(to: file, atomically: true, encoding: .utf8)
@@ -253,6 +259,8 @@ struct SessionLaunch {
     var githubAccount = ""
     /// Work without stopping for permission, where the agent has a flag for it.
     var unattended = false
+    /// Change nothing: read the code and answer (the operator's scouts). Overrides `unattended`.
+    var readOnly = false
     /// The ref the checkout starts from; nil for the repository's default.
     var baseBranch: String?
 }

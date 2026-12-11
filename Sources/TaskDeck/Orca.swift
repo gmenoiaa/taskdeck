@@ -56,8 +56,8 @@ struct OrcaRunner: SessionRunner {
         let home = agent.homeVariable == nil ? "" : launch.home.trimmingCharacters(in: .whitespaces)
         let account = launch.githubAccount.trimmingCharacters(in: .whitespaces)
         // Orca's launcher takes no flags either, so a session that must not stop to ask is typed too.
-        let unattended = launch.unattended && agent.unattendedFlag != nil
-        let customLaunch = !home.isEmpty || !account.isEmpty || unattended
+        let unattended = launch.unattended && agent.unattendedFlag != nil && !launch.readOnly
+        let customLaunch = !home.isEmpty || !account.isEmpty || unattended || launch.readOnly
 
         var args = ["worktree", "create", "--repo", "id:\(launch.repo.id)", "--name", launch.name, "--no-parent"]
         // Orca's own launcher cannot set environment variables, so when the session needs any the
@@ -90,7 +90,8 @@ struct OrcaRunner: SessionRunner {
         guard let path = session.path else {
             throw ToolFailure.failed("Orca created the worktree but did not say where, so the agent was not started in it.")
         }
-        let command = try agent.launchLine(home: home, account: account, prompt: launch.prompt, unattended: unattended)
+        let command = try agent.launchLine(home: home, account: account, prompt: launch.prompt, unattended: unattended,
+                                           readOnly: launch.readOnly)
         let terminal = try await Self.run(["terminal", "create", "--worktree", "path:\(path)",
                                            "--title", agent.label, "--command", command])
         session.terminalHandle = Self.firstString("handle", in: terminal) ?? session.terminalHandle

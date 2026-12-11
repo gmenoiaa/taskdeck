@@ -187,3 +187,111 @@ struct SuggestionBadge: View {
         }
     }
 }
+
+/// On a card the operator judged: whether it can start, and why. Also shown while a scout looks
+/// into it. A verdict is hidden once the card leaves the column it was given in.
+struct ReadinessBadge: View {
+    @Environment(AppStore.self) private var store
+    let task: TaskItem
+    @State private var showing = false
+
+    private var readiness: OperatorReadiness? {
+        store.operatorState.readiness(for: task.id).flatMap { $0.column == task.status ? $0 : nil }
+    }
+    private var scout: OperatorScout? { store.operatorState.scout(for: task.id) }
+
+    var body: some View {
+        if readiness != nil || scout?.running == true {
+            Button { showing = true } label: { chip }
+                .buttonStyle(.plain)
+                .help(help)
+                .popover(isPresented: $showing, arrowEdge: .bottom) { details }
+        }
+    }
+
+    private var colour: Color {
+        guard let readiness else { return .purple }
+        switch readiness.verdict {
+        case .ready: return .green
+        case .blocked: return .orange
+        case .unclear: return .gray
+        }
+    }
+
+    private var stale: Bool { readiness?.staleSince != nil }
+
+    private var chip: some View {
+        HStack(spacing: 3) {
+            Image(systemName: readiness == nil ? "binoculars" : "steeringwheel").font(.system(size: 9, weight: .bold))
+            Text(readiness?.verdict.label ?? "Scouting").font(.caption.weight(.medium))
+            if readiness != nil, scout?.running == true {
+                Image(systemName: "binoculars").font(.system(size: 9, weight: .bold))
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 7).padding(.vertical, 2)
+        .foregroundStyle(colour)
+        .background(colour.opacity(stale ? 0.05 : 0.15), in: Capsule())
+        .overlay {
+            if stale { Capsule().strokeBorder(colour.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2])) }
+        }
+        .contentShape(Capsule())
+    }
+
+    private var help: String {
+        var parts: [String] = []
+        if let readiness {
+            parts.append("Operator: \(readiness.verdict.label.lowercased()) — \(readiness.reason)")
+            if stale { parts.append("Out of date: the ticket changed since.") }
+        }
+        if scout?.running == true { parts.append("A read-only scout session is looking into it.") }
+        return parts.joined(separator: "\n")
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let readiness {
+                Text("The operator says: \(readiness.verdict.label.lowercased())").font(.headline)
+                Text(readiness.reason).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if let blocker = readiness.blockedBy {
+                    Text("Waits on \(blocker)").font(.callout)
+                }
+                Text(readiness.at.formatted(.relative(presentation: .named))
+                     + (stale ? " · out of date, the ticket changed since" : ""))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let scout {
+                if readiness != nil { Divider() }
+                Text(scout.running ? "A scout is looking into it" : "What the scout found").font(.headline)
+                Text("Asked: \(scout.question)").font(.callout).fixedSize(horizontal: false, vertical: true)
+                if let answer = scout.answer {
+                    ScrollView {
+                        Text(answer).font(.callout).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 220)
+                }
+                Text("Read-only session \(scout.session.name), started \(scout.startedAt.formatted(.relative(presentation: .named))).")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let problem = scout.removeProblem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                }
+            }
+            HStack {
+                if scout?.running == true, let session = scout?.session {
+                    Button("Open Scout") { Task { await Runners.reveal(session) } }
+                }
+                if readiness != nil {
+                    Button("Clear") {
+                        showing = false
+                        Task { _ = await store.setReadiness(task, verdict: nil, reason: "", blockedBy: nil) }
+                    }
+                    .help("Takes the verdict off the card. The operator may judge the task again.")
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 340)
+    }
+}

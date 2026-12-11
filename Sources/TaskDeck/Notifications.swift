@@ -106,7 +106,7 @@ extension AppStore {
     var watchesSessionsInBackground: Bool {
         queueNeedsAttention || notify.sessions || notify.pullRequests || notify.badge == .waiting
             // The operator waits for sessions to stop, and watches its own.
-            || operatorState.session != nil || operatorWaits > 0
+            || operatorState.session != nil || operatorWaits > 0 || !runningScouts.isEmpty
             // Or the Mac would stay awake, or fall asleep, on what a session was doing when the app was last in front.
             || KeepAwake.Prefs.current.watchesSessions
     }

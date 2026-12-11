@@ -102,7 +102,11 @@ struct ClaudeCodeRunner: SessionRunner {
             args += ["--worktree", launch.name]
             directory = launch.repo.path
         }
-        if launch.unattended { args += ["--permission-mode", "bypassPermissions"] }
+        if launch.readOnly {
+            args += AgentKind.claude.readOnlyFlags
+        } else if launch.unattended {
+            args += ["--permission-mode", "bypassPermissions"]
+        }
         if let accountSettings { args += ["--settings", accountSettings] }
         args.append(launch.prompt)
 

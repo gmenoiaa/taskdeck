@@ -141,6 +141,18 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   exists; nothing is recorded when there is neither. A change the operator made itself
   (`observeOperatorBoard(quiet:)`) is not told back to it. A new kind of news is one more case
   there, never a separate notification path.
+- The operator judges whether a task can start (`OperatorReadiness.swift`): `board ticket` reads
+  the ticket again with its relations (`TicketRelations.swift`: Redmine relations and children,
+  Jira links and subtasks, GitHub parent, sub-issues and `dependencies/blocked_by`), never saved;
+  `board readiness` puts a verdict on the card, out of date once the card moves or the ticket's
+  `TicketStamp` changes (`readinessStale`). `board scout` starts a read-only session
+  (`OperatorScout.swift`, `SessionLaunch.readOnly`: Claude in plan mode, Codex in its read-only
+  sandbox) in the space's runner, only one with `startsAlone`, behind the per-Mac setting
+  `OperatorScouts.enabledKey`. A scout is not one of the task's sessions: it lives in
+  `operator-state.json`, takes no queue slot, never notifies, its worktree is named `scout-…` and
+  is never linked to a task (`operatorWorktreeIds`). Its answer comes back as `scoutDone`, and
+  its checkout is removed, never forced, once the operator gives its verdict. Its first message
+  has the ticket and the question, never the notes.
 - "Keep this Mac awake" (`KeepAwake.swift`) is per Mac, in `UserDefaults`: an idle-sleep assertion
   held whenever the app is open, or only while a ticked rule holds (a session of this Mac working
   or monitoring, a task waiting in the agents' column for this Mac). `applyKeepAwake` runs every

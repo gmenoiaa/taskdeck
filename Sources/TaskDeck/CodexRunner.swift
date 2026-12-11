@@ -85,7 +85,8 @@ struct CodexRunner: SessionRunner {
         }
         let script = "taskdeck-codex-\(UUID().uuidString.prefix(8).lowercased()).command"
         do {
-            let line = try AgentKind.codex.launchLine(home: "", account: account, prompt: launch.prompt, unattended: false)
+            let line = try AgentKind.codex.launchLine(home: "", account: account, prompt: launch.prompt, unattended: false,
+                                                          readOnly: launch.readOnly)
             try await Self.run(line, in: folder, script: script)
         } catch {
             // Nothing is left behind, so trying again does not find the name taken.

@@ -16,6 +16,12 @@ enum BoardCommand {
                                           Wait for news on the board (540 s at most by default)
       suggest <task> <reason>             Suggest starting a task; shown on its card
       unsuggest <task>                    Take a suggestion back
+      ticket <task>                       The ticket's text, comments and related tickets
+      readiness <task> ready|blocked|unclear <reason> [--blocked-by <ticket>]
+                                          Say whether a task can start; shown on its card
+      readiness <task> clear              Take a verdict back
+      scout <task> [--repo <name>] <question>
+                                          Start a read-only session to look into a task
     A task is its ticket reference (#123, ABC-12, repo#4), its address or the start of its id.
     A column or space is its name or id.
     """
@@ -65,7 +71,7 @@ enum BoardCommand {
         while let word = words.popFirst() {
             if word.hasPrefix("--") {
                 let name = String(word.dropFirst(2))
-                guard ["space", "column", "task", "since", "timeout"].contains(name) else { return .failure(Problem("Unknown option \(word).")) }
+                guard ["space", "column", "task", "since", "timeout", "blocked-by", "repo"].contains(name) else { return .failure(Problem("Unknown option \(word).")) }
                 guard let value = words.popFirst(), !value.isEmpty else { return .failure(Problem("\(word) needs a value.")) }
                 options[name] = value
             } else {
@@ -77,6 +83,8 @@ enum BoardCommand {
         if verb != .wait, options["since"] != nil || options["timeout"] != nil {
             return .failure(Problem("--since and --timeout are for “wait”."))
         }
+        if verb != .readiness, options["blocked-by"] != nil { return .failure(Problem("--blocked-by is for “readiness”.")) }
+        if verb != .scout, options["repo"] != nil { return .failure(Problem("--repo is for “scout”.")) }
         switch verb {
         case .spaces, .columns:
             guard rest.isEmpty, options.isEmpty else { return .failure(Problem("“\(verb.rawValue)” takes nothing more.")) }
@@ -115,6 +123,34 @@ enum BoardCommand {
         case .unsuggest:
             guard rest.count == 1, options.isEmpty else { return .failure(Problem("“unsuggest” takes one task.")) }
             request.task = rest[0]
+        case .ticket:
+            guard rest.count == 1, options.isEmpty else { return .failure(Problem("“ticket” takes one task.")) }
+            request.task = rest[0]
+        case .readiness:
+            guard rest.count >= 2, options.keys.allSatisfy({ $0 == "blocked-by" }) else {
+                return .failure(Problem("“readiness” takes a task, ready, blocked, unclear or clear, and the reason."))
+            }
+            let word = rest[1].lowercased()
+            request.task = rest[0]
+            if word == "clear" {
+                guard rest.count == 2, options.isEmpty else { return .failure(Problem("“readiness <task> clear” takes nothing more.")) }
+                request.verdict = "clear"
+            } else {
+                guard OperatorReadiness.Verdict(rawValue: word) != nil else {
+                    return .failure(Problem("The verdict is ready, blocked or unclear, not “\(rest[1])”."))
+                }
+                guard rest.count >= 3 else { return .failure(Problem("Say why, after the verdict.")) }
+                request.verdict = word
+                request.text = rest.dropFirst(2).joined(separator: " ")
+                request.blockedBy = options["blocked-by"]
+            }
+        case .scout:
+            guard rest.count >= 2, options.keys.allSatisfy({ $0 == "repo" }) else {
+                return .failure(Problem("“scout” takes a task and the question, and --repo if the space has several."))
+            }
+            request.task = rest[0]
+            request.text = rest.dropFirst().joined(separator: " ")
+            request.repo = options["repo"]
         }
         return .success(request)
     }
@@ -134,7 +170,14 @@ enum BoardCommand {
         guard fd >= 0 else { return .failure(closed) }
         defer { close(fd) }
         // `wait` holds the connection until news comes or its own time runs out.
-        let seconds = request.verb == .wait ? (request.timeout ?? BoardRequest.waitDefault) + 30 : 15
+        // `ticket` asks the tracker several times, and `scout` starts a session.
+        let seconds: Int
+        switch request.verb {
+        case .wait: seconds = (request.timeout ?? BoardRequest.waitDefault) + 30
+        case .ticket: seconds = 120
+        case .scout: seconds = 240
+        default: seconds = 15
+        }
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))

@@ -253,6 +253,10 @@ final class AppStore {
     var operatorProblem: String?
     /// News on the board for `board wait` (`OperatorEvents.swift`).
     @ObservationIgnored let operatorEvents = OperatorEventLog()
+    @ObservationIgnored var readinessCheckedAt = Date.distantPast
+    /// Scouts whose answer is being read, so a second look does not read it twice.
+    @ObservationIgnored var scoutsFinishing: Set<UUID> = []
+    var scoutStarting: Set<UUID> = []
     @ObservationIgnored var syncTask: Task<Void, Never>?
     @ObservationIgnored var syncLoop: Task<Void, Never>?
     /// Set while merged records are put in place, so that save does not send them straight back.
@@ -1133,6 +1137,7 @@ final class AppStore {
         let spaces = projects.filter { $0.hasRepositories || !($0.githubOrg ?? "").isEmpty }
         // With sync on, the repositories are published for the other Macs' start sheets.
         guard !spaces.isEmpty || !queueWaiting.isEmpty || syncEnabled || operatorState.session != nil
+                || operatorState.scouts.contains(where: { $0.removed != true })
                 || tasks.contains(where: { !$0.archived && !($0.sessions ?? []).isEmpty }) else { return }
         refreshingSessions = true
         defer { refreshingSessions = false }
@@ -1409,7 +1414,8 @@ final class AppStore {
 
     /// Matches worktrees created in Orca to tasks: same space, and the ticket reference in the name or branch.
     private func link(_ trees: [SessionWorktree], spaces: [Project]) {
-        let saved = Set(tasks.flatMap { $0.sessions ?? [] }.compactMap(\.worktreeId))
+        // The operator's and its scouts' checkouts are not a task's work, whatever they are named.
+        let saved = Set(tasks.flatMap { $0.sessions ?? [] }.compactMap(\.worktreeId)).union(operatorWorktreeIds)
         let known = Dictionary(linkedSessions.values.flatMap { $0 }.compactMap { s in s.worktreeId.map { ($0, s.id) } },
                                uniquingKeysWith: { first, _ in first })
         var fresh: [UUID: [AgentSession]] = [:]
