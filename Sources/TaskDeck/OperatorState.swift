@@ -24,6 +24,12 @@ struct OperatorState: Codable, Equatable {
     var readiness: [OperatorReadiness] = []
     /// Read-only sessions the operator started to look into a task, newest last.
     var scouts: [OperatorScout] = []
+    /// When the operator queued tasks itself, for its daily budget (the last week kept).
+    var queued: [Date] = []
+    /// Pull requests it said are ready to merge.
+    var mergeable: [OperatorMergeable] = []
+    /// When it last asked for the user, so it does not nag.
+    var escalations: [OperatorEscalation] = []
 
     init() {}
 
@@ -35,6 +41,9 @@ struct OperatorState: Codable, Equatable {
         dismissed = try c.decodeIfPresent([String: String].self, forKey: .dismissed) ?? [:]
         readiness = try c.decodeIfPresent([OperatorReadiness].self, forKey: .readiness) ?? []
         scouts = try c.decodeIfPresent([OperatorScout].self, forKey: .scouts) ?? []
+        queued = try c.decodeIfPresent([Date].self, forKey: .queued) ?? []
+        mergeable = try c.decodeIfPresent([OperatorMergeable].self, forKey: .mergeable) ?? []
+        escalations = try c.decodeIfPresent([OperatorEscalation].self, forKey: .escalations) ?? []
     }
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator-state.json") }
@@ -82,6 +91,7 @@ extension AppStore {
         let columns = Dictionary(uniqueKeysWithValues: operatorTasks.map { ($0.id, $0.status) })
         let pruned = operatorState.pruned(columns: columns)
         if pruned != operatorState { setOperatorState { $0 = pruned } }
+        pruneMergeable()
     }
 
     /// `board suggest`. Refused for a task the user already turned down in this column.

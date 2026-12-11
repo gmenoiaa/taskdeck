@@ -295,3 +295,40 @@ struct ReadinessBadge: View {
         .frame(width: 340)
     }
 }
+
+/// On a card whose pull request the operator says is ready to merge. Merging is the user's.
+struct MergeableBadge: View {
+    let mark: OperatorMergeable
+    let link: URL?
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark.seal").font(.system(size: 9, weight: .bold))
+                Text("Ready to merge").font(.caption.weight(.medium))
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .foregroundStyle(.teal)
+            .background(Color.teal.opacity(0.15), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("The operator says pull request #\(mark.number) is ready to merge: \(mark.reason)")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Pull request #\(mark.number) is ready to merge").font(.headline)
+                Text(mark.reason).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Text("Approved, checks passing, no conflict and nothing waiting, as GitHub last said. The operator never merges: that is yours.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let link {
+                    Link("Open Pull Request", destination: link)
+                }
+            }
+            .padding(14)
+            .frame(width: 320)
+        }
+    }
+}

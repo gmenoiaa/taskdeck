@@ -404,6 +404,30 @@ enum GitHub {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
+    private static let operatorQuery = """
+    query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+      number title state isDraft mergeable reviewDecision headRefName author { login }
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { nodes {
+        __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state }
+      } } } } } }
+      reviews(last: 20) { nodes { state body submittedAt author { login } } }
+      comments(last: 20) { nodes { body createdAt author { login } } }
+      reviewThreads(last: 50) { nodes { isResolved path line comments(last: 3) { nodes { body createdAt author { login } } } } }
+    } } }
+    """
+
+    /// A pull request as the operator reads it (`board pr`): checks by name, reviews, comments and
+    /// open review threads. Only read. Nil when gh is missing or GitHub did not answer.
+    static func pullRequestForOperator(slug: String, number: Int, account: String?) async -> [String: Any]? {
+        let parts = slug.split(separator: "/").map(String.init)
+        guard let gh = executable, parts.count == 2 else { return nil }
+        let args = ["api", "graphql", "-F", "owner=\(parts[0])", "-F", "name=\(parts[1])", "-F", "number=\(number)",
+                    "-f", "query=\(operatorQuery)"]
+        guard let reply = await run(gh, args, account: account), reply.status == 0,
+              let root = (try? JSONSerialization.jsonObject(with: reply.out)) as? [String: Any] else { return nil }
+        return ((root["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any]
+    }
+
     /// Runs gh as the given account, or as gh's active one when none is given.
     private static func run(_ gh: String, _ args: [String], account: String?,
                             timeout: TimeInterval = 180) async -> Shell.Result? {

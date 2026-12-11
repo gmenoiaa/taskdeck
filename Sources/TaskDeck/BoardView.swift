@@ -1560,6 +1560,9 @@ struct TaskCard: View {
         }
         if !task.archived {
             ReadinessBadge(task: task)
+            if let mark = store.mergeableMark(task) {
+                MergeableBadge(mark: mark, link: task.pullRequestList.first { $0.id == mark.pullRequest }?.url)
+            }
         }
         if task.startRequest != nil {
             StartRequestBadge(task: task)

@@ -153,6 +153,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   is never linked to a task (`operatorWorktreeIds`). Its answer comes back as `scoutDone`, and
   its checkout is removed, never forced, once the operator gives its verdict. Its first message
   has the ticket and the question, never the notes.
+- At `OperatorLevel.work` the operator also acts (`OperatorActions.swift`): `board queue` moves a
+  task it judged ready (verdict not stale) into the agents' column, within a daily budget per Mac
+  (`OperatorActions.queueBudgetKey`); `board ask` sends a pull request's session the fixed
+  `PullRequestAsk` message, never words of its own, with the `autoAskHeld` holds and the same
+  `autoAsked` count as the automatic asks. At any level, `board pr` reads a pull request through
+  `gh` (`GitHub.pullRequestForOperator`, read only), `board mergeable` marks one ready to merge
+  only when `OperatorActions.mergeBlockers` is empty, and `board escalate` sends a notice of kind
+  `operator`, which no channel takes unless the user picks it. The operator never merges, never
+  runs `gh pr ready`, never writes to a tracker and never answers a session's question.
 - "Keep this Mac awake" (`KeepAwake.swift`) is per Mac, in `UserDefaults`: an idle-sleep assertion
   held whenever the app is open, or only while a ticked rule holds (a session of this Mac working
   or monitoring, a task waiting in the agents' column for this Mac). `applyKeepAwake` runs every

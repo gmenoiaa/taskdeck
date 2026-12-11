@@ -29,6 +29,12 @@ final class BoardTests: XCTestCase {
                        BoardRequest(verb: .readiness, task: "#3", text: "Clear", verdict: "ready"))
         XCTAssertEqual(try BoardCommand.parse(["readiness", "#3", "clear"]).get(),
                        BoardRequest(verb: .readiness, task: "#3", verdict: "clear"))
+        XCTAssertEqual(try BoardCommand.parse(["queue", "#3", "--repo", "web"]).get(), BoardRequest(verb: .queue, task: "#3", repo: "web"))
+        XCTAssertEqual(try BoardCommand.parse(["ask", "#3", "Checks", "--pr", "#12"]).get(), BoardRequest(verb: .ask, task: "#3", pr: 12, kind: "checks"))
+        XCTAssertEqual(try BoardCommand.parse(["pr", "#3"]).get(), BoardRequest(verb: .pr, task: "#3"))
+        XCTAssertEqual(try BoardCommand.parse(["mergeable", "#3", "All", "green"]).get(), BoardRequest(verb: .mergeable, task: "#3", text: "All green"))
+        XCTAssertEqual(try BoardCommand.parse(["escalate", "Needs", "a", "decision", "--task", "#3"]).get(),
+                       BoardRequest(verb: .escalate, task: "#3", text: "Needs a decision"))
         XCTAssertEqual(try BoardCommand.parse(["scout", "#3", "--repo", "web", "Is", "it", "there?"]).get(),
                        BoardRequest(verb: .scout, task: "#3", text: "Is it there?", repo: "web"))
     }
@@ -53,6 +59,14 @@ final class BoardTests: XCTestCase {
         XCTAssertThrowsError(try BoardCommand.parse(["show", "#1", "--blocked-by", "#2"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["scout", "#1"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["suggest", "#1", "why", "--repo", "web"]).get())
+        // The operator never sends a session words of its own, and merged is not an ask.
+        XCTAssertThrowsError(try BoardCommand.parse(["ask", "#1", "checks", "please", "fix"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["ask", "#1", "merged"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["ask", "#1", "checks", "--pr", "x"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["show", "#1", "--pr", "2"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["queue", "#1", "#2"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["mergeable", "#1"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["escalate"]).get())
         // Help is not an error: no message, and the command exits 0.
         XCTAssertEqual(BoardCommand.parse(["--help"]), .failure(BoardCommand.Problem("")))
     }
@@ -116,13 +130,14 @@ final class BoardTests: XCTestCase {
             description: "Draft", queueNote: "repository", runOn: "This Mac", suggested: "Small and clear",
             readiness: BoardReadiness(verdict: .blocked, reason: "Waits on #2", blockedBy: "#2", at: Date(), stale: false),
             scout: BoardScout(question: "Does it exist?", state: "done", startedAt: Date(), finishedAt: Date(), answer: "Yes"),
+            readyToMerge: "#4: green",
             sessions: [session],
             pullRequests: [BoardPullRequest(pr)])
         let object = try JSONSerialization.jsonObject(with: BoardCoding.encoder.encode(board)) as! [String: Any]
         XCTAssertEqual(Set(object.keys), [
             "id", "ref", "title", "url", "space", "spaceId", "column", "columnName", "role", "trackerStatus",
             "trackerType", "assignee", "due", "description", "queueNote", "runOn", "suggested", "readiness", "scout",
-            "sessions", "pullRequests",
+            "readyToMerge", "sessions", "pullRequests",
         ])
         XCTAssertEqual(Set((object["readiness"] as! [String: Any]).keys), ["verdict", "reason", "blockedBy", "at", "stale"])
         XCTAssertEqual(Set((object["scout"] as! [String: Any]).keys), ["question", "state", "startedAt", "finishedAt", "answer"])
