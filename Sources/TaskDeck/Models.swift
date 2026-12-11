@@ -145,6 +145,19 @@ struct Project: Identifiable, Codable, Hashable {
     /// What an operator session may do in this space: an `OperatorLevel`. Nil is off, and the
     /// space does not exist for the board command (`Board.swift`).
     var operatorLevel: String?
+    /// When a merged pull request counts as in production, for the operator's checks: a
+    /// `DeployRule`. Nil is never (no verification after merge).
+    var deployRule: String?
+    /// The GitHub Actions workflows that deploy, by name, comma separated, for `DeployRule.workflows`:
+    /// the default for repositories not in `repositories`.
+    var deployWorkflows: String?
+    /// The space's GitHub repositories with settings of their own (`SpaceRepository`).
+    var repositories: [SpaceRepository]?
+    /// How to check a change in production, in the user's words: the verifier session's instructions.
+    var verifyInstructions: String?
+    /// The verifier runs as a normal session (commands allowed) instead of read-only. Only at
+    /// `OperatorLevel.work`.
+    var verifierRunsCommands: Bool?
 
     static let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .red, .indigo]
     var color: Color { Project.palette[abs(colorIndex) % Project.palette.count] }

@@ -428,6 +428,51 @@ enum GitHub {
         return ((root["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any]
     }
 
+    /// The commit a merged pull request became, and the branch it was merged into. Read only.
+    static func mergeCommit(slug: String, number: Int, account: String?) async -> (sha: String, base: String)? {
+        guard let gh = executable else { return nil }
+        guard let reply = await run(gh, ["api", "repos/\(slug)/pulls/\(number)", "--jq", ".merge_commit_sha + \" \" + .base.ref"],
+                                    account: account), reply.status == 0 else { return nil }
+        let parts = String(decoding: reply.out, as: UTF8.self).split(separator: " ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard parts.count == 2, parts[0].count >= 7, !parts[1].isEmpty else { return nil }
+        return (parts[0], parts[1])
+    }
+
+    struct WorkflowRun: Equatable {
+        var headSha: String
+        var createdAt: Date
+        var updatedAt: Date
+    }
+
+    /// The latest successful runs of a workflow on a branch, by its name or file. Read only.
+    static func successfulRuns(slug: String, workflow: String, branch: String, account: String?) async -> [WorkflowRun]? {
+        guard let gh = executable else { return nil }
+        let args = ["run", "list", "-R", slug, "--workflow", workflow, "--branch", branch, "--status", "success", "--limit", "20",
+                    "--json", "headSha,createdAt,updatedAt,event"]
+        guard let reply = await run(gh, args, account: account), reply.status == 0 else { return nil }
+        return parseRuns(reply.out)
+    }
+
+    static func parseRuns(_ data: Data) -> [WorkflowRun]? {
+        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+        let iso = ISO8601DateFormatter()
+        return rows.compactMap { row in
+            // A pull request's run is on its own head, which has the base merged in: not a deploy.
+            if (row["event"] as? String)?.hasPrefix("pull_request") == true { return nil }
+            guard let sha = row["headSha"] as? String, let created = (row["createdAt"] as? String).flatMap(iso.date) else { return nil }
+            return WorkflowRun(headSha: sha, createdAt: created, updatedAt: (row["updatedAt"] as? String).flatMap(iso.date) ?? created)
+        }
+    }
+
+    /// Whether `head` has `commit` in its history (the same commit, or after it). Read only.
+    static func contains(slug: String, head: String, commit: String, account: String?) async -> Bool? {
+        guard let gh = executable else { return nil }
+        guard let reply = await run(gh, ["api", "repos/\(slug)/compare/\(commit)...\(head)", "--jq", ".status"], account: account),
+              reply.status == 0 else { return nil }
+        let status = String(decoding: reply.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return status == "ahead" || status == "identical"
+    }
+
     /// Runs gh as the given account, or as gh's active one when none is given.
     private static func run(_ gh: String, _ args: [String], account: String?,
                             timeout: TimeInterval = 180) async -> Shell.Result? {

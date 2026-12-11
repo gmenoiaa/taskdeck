@@ -35,6 +35,7 @@ struct BoardRequest: Codable, Equatable {
     enum Verb: String, Codable, CaseIterable {
         case spaces, columns, list, show, move, log, wait, suggest, unsuggest, ticket, readiness, scout
         case queue, ask, pr, mergeable, escalate
+        case verify, verified
     }
 
     /// `wait` gives up after this many seconds without news, unless told otherwise. Under the
@@ -138,6 +139,8 @@ struct BoardTask: Codable, Equatable {
     var scout: BoardScout?
     /// Why the operator said its pull request is ready to merge, while that still holds.
     var readyToMerge: String?
+    /// Its latest merge on the way to production, in spaces that check it.
+    var production: BoardProduction?
     var sessions: [BoardSession]
     var pullRequests: [BoardPullRequest]
 }
@@ -280,6 +283,7 @@ extension AppStore {
             readiness: boardReadiness(task),
             scout: boardScout(task, detailed: detailed),
             readyToMerge: mergeableMark(task).map { "#\($0.number): \($0.reason)" },
+            production: boardProduction(task, detailed: detailed),
             sessions: sessions,
             pullRequests: task.pullRequestList.map(BoardPullRequest.init))
     }
@@ -446,6 +450,21 @@ extension AppStore {
                 }
             }
             return operatorEscalate(task, reason: request.text ?? "")
+
+        case .verify:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return await startVerifier(task, number: request.pr)
+            }
+
+        case .verified:
+            guard let verdict = request.verdict.flatMap(VerifyVerdict.init(rawValue:)) else {
+                return .failure("The verdict is passed, failed or unclear.")
+            }
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return await recordVerification(task, verdict: verdict, reason: request.text ?? "", number: request.pr)
+            }
         }
     }
 

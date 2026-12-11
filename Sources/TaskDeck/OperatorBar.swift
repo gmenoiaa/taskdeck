@@ -332,3 +332,91 @@ struct MergeableBadge: View {
         }
     }
 }
+
+/// On a card whose latest merge the operator follows to production: waiting, in production,
+/// being checked, or the verdict.
+struct ProductionBadge: View {
+    @Environment(AppStore.self) private var store
+    let task: TaskItem
+    @State private var showing = false
+
+    var body: some View {
+        if let production = store.boardProduction(task, detailed: true),
+           let deploy = store.latestDeploy(of: task.id) {
+            let look = Self.look(production)
+            Button { showing = true } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: look.icon).font(.system(size: 9, weight: .bold))
+                    Text(look.title).font(.caption.weight(.medium))
+                }
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .foregroundStyle(look.color)
+                .background(look.color.opacity(0.15), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Pull request #\(production.pullRequest): \(production.state)")
+            .popover(isPresented: $showing, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Pull request #\(production.pullRequest) in production").font(.headline)
+                    Text(Self.summary(production)).fixedSize(horizontal: false, vertical: true)
+                    if let reason = production.reason {
+                        Text(reason).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                    if production.verdict == nil, let answer = production.answer {
+                        ScrollView {
+                            Text(answer).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 200)
+                    }
+                    HStack {
+                        if production.deployedAt == nil {
+                            Button("Mark Deployed") {
+                                store.markDeployed(deploy.pullRequest)
+                                showing = false
+                            }
+                            .help("Say this merge is in production, so the operator can check it")
+                        }
+                        Spacer()
+                        if let url = task.pullRequestList.first(where: { $0.id == deploy.pullRequest })?.url {
+                            Link("Open Pull Request", destination: url)
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(width: 340)
+            }
+        }
+    }
+
+    private static func look(_ p: BoardProduction) -> (title: String, icon: String, color: Color) {
+        switch p.verdict {
+        case .passed: return ("Verified", "checkmark.shield", .green)
+        case .failed: return ("Failed in production", "xmark.shield", .red)
+        case .unclear: return ("Unclear in production", "questionmark.diamond", .orange)
+        case nil: break
+        }
+        switch p.state {
+        case "verifying": return ("Verifying", "magnifyingglass", .teal)
+        case "waiting for deploy": return ("Waiting for deploy", "clock", .secondary)
+        case "deploy not seen": return ("Deploy not seen", "clock.badge.exclamationmark", .orange)
+        default: return ("In production", "shippingbox", .teal)
+        }
+    }
+
+    private static func summary(_ p: BoardProduction) -> String {
+        var text = "Merged \(p.mergedAt.formatted(date: .abbreviated, time: .shortened))."
+        if let at = p.deployedAt {
+            text += " In production since \(at.formatted(date: .abbreviated, time: .shortened))"
+            if let via = p.via { text += via == "you" ? ", as you said." : " (\(via))." } else { text += "." }
+        } else if p.state == "deploy not seen" {
+            text += " The space's workflows did not show it deployed within three days."
+        } else {
+            text += " Not seen in production yet."
+        }
+        if p.state == "verifying" { text += " A verifier session is checking it now." }
+        return text
+    }
+}

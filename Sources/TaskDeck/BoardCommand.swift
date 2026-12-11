@@ -29,6 +29,9 @@ enum BoardCommand {
       mergeable <task> <reason> [--pr <n>]
                                           Say a pull request is ready for the user to merge
       escalate [--task <task>] <reason>   Tell the user they are needed
+      verify <task> [--pr <n>]            Start a session that checks a deployed merge in production
+      verified <task> passed|failed|unclear <reason> [--pr <n>]
+                                          Record the production check's verdict
     A task is its ticket reference (#123, ABC-12, repo#4), its address or the start of its id.
     A column or space is its name or id.
     """
@@ -92,7 +95,9 @@ enum BoardCommand {
         }
         if verb != .readiness, options["blocked-by"] != nil { return .failure(Problem("--blocked-by is for “readiness”.")) }
         if verb != .scout, verb != .queue, options["repo"] != nil { return .failure(Problem("--repo is for “scout” and “queue”.")) }
-        if ![.ask, .pr, .mergeable].contains(verb), options["pr"] != nil { return .failure(Problem("--pr is for “ask”, “pr” and “mergeable”.")) }
+        if ![.ask, .pr, .mergeable, .verify, .verified].contains(verb), options["pr"] != nil {
+            return .failure(Problem("--pr is for “ask”, “pr”, “mergeable”, “verify” and “verified”."))
+        }
         if let text = options["pr"] {
             guard let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text), number > 0 else {
                 return .failure(Problem("--pr is a pull request number."))
@@ -192,6 +197,22 @@ enum BoardCommand {
             }
             request.task = rest[0]
             request.text = rest.dropFirst().joined(separator: " ")
+        case .verify:
+            guard rest.count == 1, options.keys.allSatisfy({ $0 == "pr" }) else {
+                return .failure(Problem("“verify” takes one task, and --pr if it has several merges."))
+            }
+            request.task = rest[0]
+        case .verified:
+            guard rest.count >= 3, options.keys.allSatisfy({ $0 == "pr" }) else {
+                return .failure(Problem("“verified” takes a task, passed, failed or unclear, and the reason."))
+            }
+            let verdict = rest[1].lowercased()
+            guard VerifyVerdict(rawValue: verdict) != nil else {
+                return .failure(Problem("The verdict is passed, failed or unclear, not “\(rest[1])”."))
+            }
+            request.task = rest[0]
+            request.verdict = verdict
+            request.text = rest.dropFirst(2).joined(separator: " ")
         case .escalate:
             guard !rest.isEmpty, options.keys.allSatisfy({ $0 == "task" }) else {
                 return .failure(Problem("“escalate” takes the reason, and --task if it is about one."))
@@ -224,6 +245,7 @@ enum BoardCommand {
         case .ticket: seconds = 120
         case .scout: seconds = 240
         case .queue, .ask, .pr: seconds = 120
+        case .verify: seconds = 240
         default: seconds = 15
         }
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)

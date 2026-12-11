@@ -30,6 +30,9 @@ struct OperatorState: Codable, Equatable {
     var mergeable: [OperatorMergeable] = []
     /// When it last asked for the user, so it does not nag.
     var escalations: [OperatorEscalation] = []
+    /// Merged pull requests followed to production, and the verdicts on them.
+    var deploys: [OperatorDeploy] = []
+    var verifications: [OperatorVerification] = []
 
     init() {}
 
@@ -44,6 +47,8 @@ struct OperatorState: Codable, Equatable {
         queued = try c.decodeIfPresent([Date].self, forKey: .queued) ?? []
         mergeable = try c.decodeIfPresent([OperatorMergeable].self, forKey: .mergeable) ?? []
         escalations = try c.decodeIfPresent([OperatorEscalation].self, forKey: .escalations) ?? []
+        deploys = try c.decodeIfPresent([OperatorDeploy].self, forKey: .deploys) ?? []
+        verifications = try c.decodeIfPresent([OperatorVerification].self, forKey: .verifications) ?? []
     }
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator-state.json") }
@@ -62,7 +67,7 @@ struct OperatorState: Codable, Equatable {
     func suggestion(for task: UUID) -> OperatorSuggestion? { suggestions.first { $0.task == task } }
     func readiness(for task: UUID) -> OperatorReadiness? { readiness.first { $0.task == task } }
     /// The task's newest scout.
-    func scout(for task: UUID) -> OperatorScout? { scouts.last { $0.task == task } }
+    func scout(for task: UUID) -> OperatorScout? { scouts.last { $0.task == task && !$0.isVerifier } }
 
     /// Keeps only what still applies: a suggestion while its task is in the same column, a
     /// dismissal until the task moves, a verdict while the task is shared. Scouts stay: their

@@ -634,11 +634,11 @@ private struct OperatorSection: View {
                     Text("A session in \(store.operatorRunner.label) needs you to begin it: Start opens it and waits for you to send the first message.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle("Let the operator start read-only scout sessions", isOn: $scouts)
+                Toggle("Let the operator start scout and verifier sessions", isOn: $scouts)
                 if scouts {
                     Stepper("At most \(max(scoutLimit, 1)) at a time", value: $scoutLimit, in: 1...OperatorScouts.maxLimit)
                 }
-                Text("A scout reads a task's code to find out whether it can start, in the space's runner, and changes nothing: Claude runs in plan mode, Codex in its read-only sandbox. It gets the ticket and its related tickets, never the task's notes. Each scout is a full session on your account, so it costs usage. Only runners that start sessions alone can run one, and a task is scouted again within a day only if its ticket changed.")
+                Text("A scout reads a task's code to find out whether it can start, in the space's runner, and changes nothing: Claude runs in plan mode, Codex in its read-only sandbox. It gets the ticket and its related tickets, never the task's notes. Each scout is a full session on your account, so it costs usage. Only runners that start sessions alone can run one, and a task is scouted again within a day only if its ticket changed. A verifier checks a deployed merge in production, in spaces that say how (Edit space, After merge); the same limit counts both.")
                     .font(.caption).foregroundStyle(.secondary)
                 Stepper(queueBudget == 0 ? "The operator never queues tasks" : "The operator queues at most \(queueBudget) task\(queueBudget == 1 ? "" : "s") a day",
                         value: $queueBudget, in: 0...OperatorActions.maxQueueBudget)

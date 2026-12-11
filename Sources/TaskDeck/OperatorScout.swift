@@ -20,6 +20,11 @@ struct OperatorScout: Codable, Equatable, Identifiable {
     var removed: Bool?
     /// Why its checkout could not be removed.
     var removeProblem: String?
+    /// A verifier: the merged pull request it checks in production (`TaskPullRequest.id`).
+    var pullRequest: String?
+    var prNumber: Int?
+
+    var isVerifier: Bool { pullRequest != nil }
 
     var running: Bool { finishedAt == nil }
 }
@@ -242,6 +247,12 @@ extension AppStore {
         }
         guard let task = task(scout.task) else { return }
         let ref = BoardTaskRef(id: task.id, ref: task.displayRef, title: task.title)
+        if scout.isVerifier {
+            operatorEvents.add(.verifyDone, task: ref, detail: clipped.map { "Verifier \(scout.session.name) for #\(scout.prNumber ?? 0) finished: \(OperatorProduction.gist($0))" }
+                               ?? "Verifier \(scout.session.name) for #\(scout.prNumber ?? 0) ended without an answer.")
+            logOperator(.board, "The verifier for “\(Self.label(task))” finished\(clipped == nil ? " without an answer" : "").", task: task.id)
+            return
+        }
         let detail = clipped.map { "Scout \(scout.session.name) finished: \(OperatorScouts.gist($0))" }
             ?? "Scout \(scout.session.name) ended without an answer."
         operatorEvents.add(.scoutDone, task: ref, detail: detail)
