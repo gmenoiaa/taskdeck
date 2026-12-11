@@ -17,7 +17,8 @@ enum SyncSchema {
     // 7: news on a pull request can go to its session by itself
     //    (`NotificationSettings.autoAskChecks`, `autoAskConflict`, `autoAskFeedback`,
     //    `autoAskApproved`, `autoAskMerged`), in the user's own words (`askMessages`).
-    static let current = 7
+    // 8: a space says whether an operator session may see it (`Project.operatorLevel`).
+    static let current = 8
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

@@ -142,6 +142,9 @@ struct Project: Identifiable, Codable, Hashable {
     /// Who the ticket was given to the last time a card of this space went to a column, by column
     /// id, as the tracker names that person; empty for nobody.
     var columnAssignees: [String: String]?
+    /// What an operator session may do in this space: an `OperatorLevel`. Nil is off, and the
+    /// space does not exist for the board command (`Board.swift`).
+    var operatorLevel: String?
 
     static let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .red, .indigo]
     var color: Color { Project.palette[abs(colorIndex) % Project.palette.count] }

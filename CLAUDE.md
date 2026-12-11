@@ -114,6 +114,18 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   session it starts keeps the request id (`AgentSession.request`), so a request a merge brings back
   is not started twice. Each Mac publishes its runners, agents and repository names in its host
   record (`HostState.runners`); a Mac without that list is not offered.
+- An operator session reads and changes the open app's board only through `TaskDeck board …`
+  (`BoardCommand.swift`), which talks to `board.sock` in TaskDeck's folder (`BoardServer.swift`):
+  a Unix socket, 0600, checked against the connecting user, open only while "Let an operator
+  session use the board" is on (per Mac, `UserDefaults`). The verbs are fixed in
+  `BoardRequest.Verb` and that list is the limit of what an outside process may do; never add one
+  that runs a command, merges, or reaches a tracker or GitHub without the user deciding it. Only
+  spaces with `Project.operatorLevel` set are seen. A task goes out as `BoardTask`, never
+  `TaskItem`: no notes, reminders, tracked time, paths or Claude homes (`BoardTests` lists the
+  fields). The command never reads or writes `data.json`, which the app does not watch. Every
+  change through the socket is written by the app in the operator log (`OperatorLog.swift`,
+  `operator-log.json`, this Mac only); reads are not logged. `operatorMove` moves like the app's
+  own moves: no status question, nothing sent, no timer started.
 - "Keep this Mac awake" (`KeepAwake.swift`) is per Mac, in `UserDefaults`: an idle-sleep assertion
   held whenever the app is open, or only while a ticked rule holds (a session of this Mac working
   or monitoring, a task waiting in the agents' column for this Mac). `applyKeepAwake` runs every

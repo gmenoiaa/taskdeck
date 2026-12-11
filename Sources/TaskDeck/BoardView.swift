@@ -1142,6 +1142,7 @@ extension FocusedValues {
 struct AppCommands: Commands {
     let store: AppStore
     @FocusedValue(\.board) private var board
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
@@ -1175,6 +1176,7 @@ struct AppCommands: Commands {
             Button("Show Archive") { board?.showArchive() }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(board == nil)
+            Button("Operator Log") { openWindow(id: "operator") }
         }
         CommandGroup(before: .toolbar) {
             Button("Overview") { board?.show("overview") }

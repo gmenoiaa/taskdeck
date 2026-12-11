@@ -472,6 +472,7 @@ private struct AgentSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            OperatorSection()
         }
         .formStyle(.grouped)
         .frame(width: 560)
@@ -603,6 +604,35 @@ private struct TerminalSection: View {
             Text("A Claude Code session, and a session on another Mac, open in this app. Only terminals that macOS says open a .command file are listed. A session that is already open is found again by its tab in Terminal and iTerm; any other terminal is only brought to the front. This setting is for this Mac only.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Whether an operator session on this Mac may use the board (`board.sock`): this Mac's own choice.
+private struct OperatorSection: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage(BoardAccess.key) private var on = false
+
+    var body: some View {
+        Section("Operator") {
+            Toggle("Let an operator session use the board", isOn: $on)
+            if let problem = store.boardProblem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
+            }
+            let shared = store.projects.filter(\.operatorSees).map(\.name)
+            if on {
+                Text(shared.isEmpty
+                     ? "No space is shared yet: turn it on in each space (Edit space, Operator)."
+                     : "Shared spaces: \(shared.joined(separator: ", ")).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Processes of your user on this Mac can then run “TaskDeck board” to list the tasks of the spaces shared with the operator, with their sessions and pull requests, move cards and write in the operator log. They never get the tasks' notes, reminders or tracked time, and nothing goes to a tracker or to GitHub. Every move is written in the log. This setting is for this Mac only.")
+                .font(.caption).foregroundStyle(.secondary)
+            LabeledContent("Operator log") {
+                Button("Show") { openWindow(id: "operator") }
+            }
+        }
+        .onChange(of: on) { store.applyBoardAccess() }
     }
 }
 

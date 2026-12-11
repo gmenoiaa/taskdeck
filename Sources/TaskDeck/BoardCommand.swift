@@ -1,0 +1,129 @@
+import Foundation
+
+/// `TaskDeck board <verb> …`: reads and changes the board of the TaskDeck that is open on this
+/// Mac, through `board.sock`. It never reads or writes `data.json` itself: the open app does not
+/// watch that file and would save over the change. Prints the answer as JSON.
+enum BoardCommand {
+    static let usage = """
+    Usage: TaskDeck board <command>
+      spaces                              Spaces shared with the operator
+      columns                             The board's columns and what each means
+      list [--space <s>] [--column <c>]   Tasks, in board order
+      show <task>                         One task, with its sessions and pull requests
+      move <task> <column>                Move a card (asks nothing, sends nothing to the tracker)
+      log <text> [--task <task>]          Write a line in the operator log
+    A task is its ticket reference (#123, ABC-12, repo#4), its address or the start of its id.
+    A column or space is its name or id.
+    """
+
+    /// 0 done, 1 refused, 2 bad usage, 3 TaskDeck not open or not sharing its board.
+    static func runIfAsked(_ arguments: [String]) -> Int32? {
+        guard arguments.count > 1, arguments[1] == "board" else { return nil }
+        let request: BoardRequest
+        switch parse(Array(arguments.dropFirst(2))) {
+        case .failure(let problem):
+            if !problem.message.isEmpty { FileHandle.standardError.write(Data((problem.message + "\n").utf8)) }
+            FileHandle.standardError.write(Data((usage + "\n").utf8))
+            return problem.message.isEmpty ? 0 : 2
+        case .success(let parsed):
+            request = parsed
+        }
+        let reply: BoardReply
+        switch send(request, to: BoardCoding.socketURL.path) {
+        case .failure(let problem):
+            FileHandle.standardError.write(Data((problem.message + "\n").utf8))
+            return 3
+        case .success(let answer):
+            reply = answer
+        }
+        let printer = JSONEncoder()
+        printer.dateEncodingStrategy = .iso8601
+        printer.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        if let data = try? printer.encode(reply), let text = String(data: data, encoding: .utf8) { print(text) }
+        if let error = reply.error { FileHandle.standardError.write(Data((error + "\n").utf8)) }
+        return reply.ok ? 0 : 1
+    }
+
+    struct Problem: Error, Equatable {
+        /// Empty for a request for help, which is not an error.
+        var message: String
+        init(_ message: String) { self.message = message }
+    }
+
+    static func parse(_ words: [String]) -> Result<BoardRequest, Problem> {
+        guard let first = words.first else { return .failure(Problem("Name a command.")) }
+        if ["-h", "--help", "help"].contains(first) { return .failure(Problem("")) }
+        guard let verb = BoardRequest.Verb(rawValue: first) else { return .failure(Problem("Unknown command “\(first)”.")) }
+
+        var options: [String: String] = [:]
+        var rest: [String] = []
+        var words = words.dropFirst()
+        while let word = words.popFirst() {
+            if word.hasPrefix("--") {
+                let name = String(word.dropFirst(2))
+                guard ["space", "column", "task"].contains(name) else { return .failure(Problem("Unknown option \(word).")) }
+                guard let value = words.popFirst(), !value.isEmpty else { return .failure(Problem("\(word) needs a value.")) }
+                options[name] = value
+            } else {
+                rest.append(word)
+            }
+        }
+
+        var request = BoardRequest(verb: verb)
+        switch verb {
+        case .spaces, .columns:
+            guard rest.isEmpty, options.isEmpty else { return .failure(Problem("“\(verb.rawValue)” takes nothing more.")) }
+        case .list:
+            guard rest.isEmpty, options["task"] == nil else { return .failure(Problem("“list” takes only --space and --column.")) }
+            request.space = options["space"]
+            request.column = options["column"]
+        case .show:
+            guard rest.count == 1, options.isEmpty else { return .failure(Problem("“show” takes one task.")) }
+            request.task = rest[0]
+        case .move:
+            guard rest.count == 2, options.isEmpty else { return .failure(Problem("“move” takes a task and a column.")) }
+            request.task = rest[0]
+            request.column = rest[1]
+        case .log:
+            guard !rest.isEmpty, options["space"] == nil, options["column"] == nil else {
+                return .failure(Problem("“log” takes the text, and --task if it is about one."))
+            }
+            request.text = rest.joined(separator: " ")
+            request.task = options["task"]
+        }
+        return .success(request)
+    }
+
+    static func send(_ request: BoardRequest, to path: String) -> Result<BoardReply, Problem> {
+        let closed = Problem("TaskDeck is not open on this Mac, or it does not share its board (Settings, Agents, Operator).")
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return .failure(Problem("The socket path is too long.")) }
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in
+            raw.copyBytes(from: bytes)
+            raw[bytes.count] = 0
+        }
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return .failure(closed) }
+        defer { close(fd) }
+        var timeout = timeval(tv_sec: 15, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard connected == 0 else { return .failure(closed) }
+        guard BoardWire.write(request, to: fd) else { return .failure(Problem("TaskDeck closed the connection.")) }
+        guard let line = BoardWire.readLine(fd, limit: 32 * 1024 * 1024) else {
+            return .failure(Problem("TaskDeck did not answer in time."))
+        }
+        guard let reply = try? BoardCoding.decoder.decode(BoardReply.self, from: line) else {
+            return .failure(Problem("TaskDeck's answer could not be read. Is this command from the same TaskDeck as the open app?"))
+        }
+        return .success(reply)
+    }
+}
