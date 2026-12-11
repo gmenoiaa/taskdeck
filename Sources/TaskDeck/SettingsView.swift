@@ -614,6 +614,8 @@ private struct OperatorSection: View {
     @AppStorage(BoardAccess.key) private var on = false
     @AppStorage(OperatorHome.Key.runner) private var runner = ""
     @AppStorage(OperatorHome.Key.agent) private var agent = ""
+    @AppStorage(OperatorScouts.enabledKey) private var scouts = false
+    @AppStorage(OperatorScouts.limitKey) private var scoutLimit = 1
 
     var body: some View {
         Section("Operator") {
@@ -631,6 +633,12 @@ private struct OperatorSection: View {
                     Text("A session in \(store.operatorRunner.label) needs you to begin it: Start opens it and waits for you to send the first message.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Toggle("Let the operator start read-only scout sessions", isOn: $scouts)
+                if scouts {
+                    Stepper("At most \(max(scoutLimit, 1)) at a time", value: $scoutLimit, in: 1...OperatorScouts.maxLimit)
+                }
+                Text("A scout reads a task's code to find out whether it can start, in the space's runner, and changes nothing: Claude runs in plan mode, Codex in its read-only sandbox. It gets the ticket and its related tickets, never the task's notes. Each scout is a full session on your account, so it costs usage. Only runners that start sessions alone can run one, and a task is scouted again within a day only if its ticket changed.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if let problem = store.boardProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
@@ -642,7 +650,7 @@ private struct OperatorSection: View {
                      : "Shared spaces: \(shared.joined(separator: ", ")).")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("Processes of your user on this Mac can then run “TaskDeck board” to list the tasks of the spaces shared with the operator, with their sessions and pull requests, wait for news on them, suggest tasks to start, move cards where the space allows it and write in the operator log. They never get the tasks' notes, reminders or tracked time, and nothing goes to a tracker or to GitHub. Every change is written in the log. The operator itself is started from the steering wheel in the board's toolbar, in its own folder (TaskDeck's Application Support folder, operator). These settings are for this Mac only.")
+            Text("Processes of your user on this Mac can then run “TaskDeck board” to list the tasks of the spaces shared with the operator, with their sessions and pull requests, read their tickets, wait for news on them, say whether they can start, suggest tasks to start, move cards where the space allows it and write in the operator log. They never get the tasks' notes, reminders or tracked time, and nothing is written to a tracker or to GitHub. Every change is written in the log. The operator itself is started from the steering wheel in the board's toolbar, in its own folder (TaskDeck's Application Support folder, operator). These settings are for this Mac only.")
                 .font(.caption).foregroundStyle(.secondary)
             LabeledContent("Operator log") {
                 Button("Show") { openWindow(id: "operator") }

@@ -27,7 +27,7 @@ struct BoardRequest: Codable, Equatable {
     static let version = 1
 
     enum Verb: String, Codable, CaseIterable {
-        case spaces, columns, list, show, move, log, wait, suggest, unsuggest
+        case spaces, columns, list, show, move, log, wait, suggest, unsuggest, ticket, readiness, scout
     }
 
     /// `wait` gives up after this many seconds without news, unless told otherwise. Under the
@@ -45,6 +45,12 @@ struct BoardRequest: Codable, Equatable {
     var since: String?
     /// `wait`: seconds to wait for news.
     var timeout: Int?
+    /// `readiness`: ready, blocked, unclear, or clear to take it back.
+    var verdict: String?
+    /// `readiness`: the ticket the task waits on.
+    var blockedBy: String?
+    /// `scout`: the repository to look in, by name.
+    var repo: String?
 }
 
 /// The answer: `ok` with whatever the verb returns, or an error the command prints.
@@ -57,6 +63,7 @@ struct BoardReply: Codable, Equatable {
     var columns: [BoardColumnInfo]?
     var tasks: [BoardTask]?
     var task: BoardTask?
+    var ticket: BoardTicket?
     var logged: OperatorLogEntry?
     /// `wait`: the news, oldest first, and the cursor to pass to the next `wait`.
     var events: [OperatorEvent]?
@@ -113,6 +120,10 @@ struct BoardTask: Codable, Equatable {
     var runOn: String?
     /// Why the operator suggested starting it, while that suggestion stands.
     var suggested: String?
+    /// The operator's verdict on whether it can start.
+    var readiness: BoardReadiness?
+    /// The newest scout that looked into it.
+    var scout: BoardScout?
     var sessions: [BoardSession]
     var pullRequests: [BoardPullRequest]
 }
@@ -252,6 +263,8 @@ extension AppStore {
             queueNote: task.queueNote,
             runOn: task.runOn.map { hostName($0) },
             suggested: operatorState.suggestion(for: task.id)?.reason,
+            readiness: boardReadiness(task),
+            scout: boardScout(task, detailed: detailed),
             sessions: sessions,
             pullRequests: task.pullRequestList.map(BoardPullRequest.init))
     }
@@ -356,6 +369,30 @@ extension AppStore {
             switch find(request.task) {
             case .failure(let failure): return failure.reply
             case .success(let task): return unsuggestOperator(task)
+            }
+
+        case .ticket:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return BoardReply(ok: true, task: boardTask(task, detailed: false), ticket: await boardTicket(task))
+            }
+
+        case .readiness:
+            let task: TaskItem
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let found): task = found
+            }
+            if request.verdict == "clear" { return await setReadiness(task, verdict: nil, reason: "", blockedBy: nil) }
+            guard let verdict = request.verdict.flatMap(OperatorReadiness.Verdict.init(rawValue:)) else {
+                return .failure("The verdict is ready, blocked or unclear.")
+            }
+            return await setReadiness(task, verdict: verdict, reason: request.text ?? "", blockedBy: request.blockedBy)
+
+        case .scout:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return await startScout(task, question: request.text ?? "", repository: request.repo)
             }
         }
     }

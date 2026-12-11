@@ -22,6 +22,15 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try BoardCommand.parse(["suggest", "#3", "Clear", "and", "small"]).get(),
                        BoardRequest(verb: .suggest, task: "#3", text: "Clear and small"))
         XCTAssertEqual(try BoardCommand.parse(["unsuggest", "#3"]).get(), BoardRequest(verb: .unsuggest, task: "#3"))
+        XCTAssertEqual(try BoardCommand.parse(["ticket", "#3"]).get(), BoardRequest(verb: .ticket, task: "#3"))
+        XCTAssertEqual(try BoardCommand.parse(["readiness", "#3", "blocked", "Waits", "on", "#2", "--blocked-by", "#2"]).get(),
+                       BoardRequest(verb: .readiness, task: "#3", text: "Waits on #2", verdict: "blocked", blockedBy: "#2"))
+        XCTAssertEqual(try BoardCommand.parse(["readiness", "#3", "Ready", "Clear"]).get(),
+                       BoardRequest(verb: .readiness, task: "#3", text: "Clear", verdict: "ready"))
+        XCTAssertEqual(try BoardCommand.parse(["readiness", "#3", "clear"]).get(),
+                       BoardRequest(verb: .readiness, task: "#3", verdict: "clear"))
+        XCTAssertEqual(try BoardCommand.parse(["scout", "#3", "--repo", "web", "Is", "it", "there?"]).get(),
+                       BoardRequest(verb: .scout, task: "#3", text: "Is it there?", repo: "web"))
     }
 
     func testRefusesWrongArguments() {
@@ -37,6 +46,13 @@ final class BoardTests: XCTestCase {
         XCTAssertThrowsError(try BoardCommand.parse(["wait", "--timeout", "99999"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["list", "--since", "x:1"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["suggest", "#1"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["ticket"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["readiness", "#1", "maybe", "why"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["readiness", "#1", "ready"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["readiness", "#1", "clear", "now"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["show", "#1", "--blocked-by", "#2"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["scout", "#1"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["suggest", "#1", "why", "--repo", "web"]).get())
         // Help is not an error: no message, and the command exits 0.
         XCTAssertEqual(BoardCommand.parse(["--help"]), .failure(BoardCommand.Problem("")))
     }
@@ -97,13 +113,19 @@ final class BoardTests: XCTestCase {
         let board = BoardTask(
             id: UUID(), ref: "WEB-9", title: "Title", url: "https://x", space: "Space", spaceId: UUID(), column: "todo",
             columnName: "To Do", role: "backlog", trackerStatus: "New", trackerType: "Bug", assignee: "Me", due: Date(),
-            description: "Draft", queueNote: "repository", runOn: "This Mac", suggested: "Small and clear", sessions: [session],
+            description: "Draft", queueNote: "repository", runOn: "This Mac", suggested: "Small and clear",
+            readiness: BoardReadiness(verdict: .blocked, reason: "Waits on #2", blockedBy: "#2", at: Date(), stale: false),
+            scout: BoardScout(question: "Does it exist?", state: "done", startedAt: Date(), finishedAt: Date(), answer: "Yes"),
+            sessions: [session],
             pullRequests: [BoardPullRequest(pr)])
         let object = try JSONSerialization.jsonObject(with: BoardCoding.encoder.encode(board)) as! [String: Any]
         XCTAssertEqual(Set(object.keys), [
             "id", "ref", "title", "url", "space", "spaceId", "column", "columnName", "role", "trackerStatus",
-            "trackerType", "assignee", "due", "description", "queueNote", "runOn", "suggested", "sessions", "pullRequests",
+            "trackerType", "assignee", "due", "description", "queueNote", "runOn", "suggested", "readiness", "scout",
+            "sessions", "pullRequests",
         ])
+        XCTAssertEqual(Set((object["readiness"] as! [String: Any]).keys), ["verdict", "reason", "blockedBy", "at", "stale"])
+        XCTAssertEqual(Set((object["scout"] as! [String: Any]).keys), ["question", "state", "startedAt", "finishedAt", "answer"])
         let sessionKeys = Set(((object["sessions"] as! [[String: Any]])[0]).keys)
         XCTAssertEqual(sessionKeys, ["id", "runner", "mac", "name", "repository", "startedAt", "queued", "state", "ask", "lastMessage"])
     }

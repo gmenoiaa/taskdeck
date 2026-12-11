@@ -184,7 +184,7 @@ extension AppStore {
 
     /// One short question to Claude, only when the user turned it on: which of the space's
     /// repositories the ticket is about. Private notes are not part of the ticket text.
-    private func askClaudeForRepository(task: TaskItem, project: Project?, detail: TicketDetail,
+    func askClaudeForRepository(task: TaskItem, project: Project?, detail: TicketDetail,
                                         among repos: [SessionRepo]) async -> SessionRepo? {
         guard let key = Claude.apiKey() else { return nil }
         let system = """
