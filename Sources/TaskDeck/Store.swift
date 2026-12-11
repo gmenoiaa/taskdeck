@@ -244,6 +244,15 @@ final class AppStore {
     var boardProblem: String?
     /// What the operator did and said, this Mac's own (`OperatorLog.swift`).
     var operatorLog: [OperatorLogEntry] = []
+    /// The operator's session and suggestions on this Mac (`OperatorState.swift`).
+    var operatorState = OperatorState()
+    /// `board wait` calls open now: the operator is waiting for news.
+    var operatorWaits = 0
+    var operatorStarting = false
+    /// Why the operator could not be started or stopped; nil when nothing went wrong.
+    var operatorProblem: String?
+    /// News on the board for `board wait` (`OperatorEvents.swift`).
+    @ObservationIgnored let operatorEvents = OperatorEventLog()
     @ObservationIgnored var syncTask: Task<Void, Never>?
     @ObservationIgnored var syncLoop: Task<Void, Never>?
     /// Set while merged records are put in place, so that save does not send them straight back.
@@ -278,6 +287,7 @@ final class AppStore {
         startUpdateChecks()
         applyKeepAwake()
         operatorLog = OperatorLog.load()
+        operatorState = OperatorState.load()
         applyBoardAccess()
         // Said outright: whether `didSet` runs for values set during init is easy to get wrong.
         Notifier.sound = notify.sound
@@ -336,6 +346,8 @@ final class AppStore {
                     self?.noticeSessionChanges()
                     await self?.runAgentQueue()
                 }
+                // After the statuses are fresh, so stopped sessions are news at once.
+                self?.observeOperatorBoard()
                 // Whatever the app is doing: the user asked from another Mac and waits for it.
                 await self?.runStartRequests()
                 self?.noticeTimers()
@@ -1120,7 +1132,7 @@ final class AppStore {
         guard !refreshingSessions else { return }
         let spaces = projects.filter { $0.hasRepositories || !($0.githubOrg ?? "").isEmpty }
         // With sync on, the repositories are published for the other Macs' start sheets.
-        guard !spaces.isEmpty || !queueWaiting.isEmpty || syncEnabled
+        guard !spaces.isEmpty || !queueWaiting.isEmpty || syncEnabled || operatorState.session != nil
                 || tasks.contains(where: { !$0.archived && !($0.sessions ?? []).isEmpty }) else { return }
         refreshingSessions = true
         defer { refreshingSessions = false }

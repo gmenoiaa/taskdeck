@@ -1,0 +1,189 @@
+import SwiftUI
+
+/// Where the operator stands, in a few words, and the colour of its dot.
+struct OperatorStanding: Equatable {
+    var text: String
+    var color: Color
+    var icon: String
+
+    @MainActor
+    static func of(_ store: AppStore) -> OperatorStanding {
+        guard let session = store.operatorState.session else {
+            return OperatorStanding(text: "Not running", color: .secondary, icon: "steeringwheel")
+        }
+        if store.operatorWaits > 0 {
+            return OperatorStanding(text: "Waiting for news on the board", color: .green, icon: "steeringwheel")
+        }
+        guard let status = store.operatorStatus else {
+            return OperatorStanding(text: Date().timeIntervalSince(session.startedAt) < 120 ? "Starting…" : "\(Runners.label(of: session)) is not answering",
+                                    color: .secondary, icon: "steeringwheel")
+        }
+        switch status.kind {
+        case .working: return OperatorStanding(text: "Working", color: .green, icon: "steeringwheel")
+        case .monitoring: return OperatorStanding(text: "Waiting for news on the board", color: .green, icon: "steeringwheel")
+        case .yourTurn:
+            return OperatorStanding(text: status.ask != nil ? "Asks you something" : "Stopped, your turn",
+                                    color: .orange, icon: "steeringwheel")
+        case .idle, .prOpen, .prMerged, .prClosed:
+            return OperatorStanding(text: "Stopped", color: .orange, icon: "steeringwheel")
+        case .gone: return OperatorStanding(text: "Ended", color: .secondary, icon: "steeringwheel")
+        }
+    }
+}
+
+/// The toolbar button: the operator's state, and a panel to start, open or stop it.
+struct OperatorToolbarButton: View {
+    @Environment(AppStore.self) private var store
+    @State private var showing = false
+
+    var body: some View {
+        let standing = OperatorStanding.of(store)
+        Button { showing.toggle() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: standing.icon)
+                if store.operatorState.session != nil {
+                    Circle().fill(standing.color).frame(width: 6, height: 6)
+                }
+                if !store.operatorState.suggestions.isEmpty {
+                    Text("\(store.operatorState.suggestions.count)").monospacedDigit()
+                }
+            }
+        }
+        .help("Operator: \(standing.text)")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            OperatorPanel().environment(store)
+        }
+    }
+}
+
+private struct OperatorPanel: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        let standing = OperatorStanding.of(store)
+        let session = store.operatorState.session
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Circle().fill(standing.color).frame(width: 8, height: 8)
+                Text("Operator").font(.headline)
+                Text(standing.text).foregroundStyle(.secondary)
+                Spacer()
+            }
+            if let session {
+                Text("\(Runners.label(of: session)) · \(session.name)")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let ask = store.operatorStatus?.summary, store.operatorStatus?.kind == .yourTurn {
+                    Text(ask).font(.caption).lineLimit(4)
+                }
+            } else {
+                Text("Starts in \(store.operatorRunner.label) with \(store.operatorAgent.label), and sees \(sharedSpaces).")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let problem = store.operatorProblem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                if store.operatorNeedsTrust {
+                    Button("Open Claude Code in the operator's folder") { store.trustOperatorFolder() }
+                        .help("Accept Claude Code's trust question there once, type /exit, then Start again.")
+                }
+            }
+            HStack {
+                if !store.operatorRunning {
+                    Button(store.operatorStarting ? "Starting…" : "Start") { Task { await store.startOperator() } }
+                        .disabled(store.operatorStarting || !BoardAccess.enabled)
+                }
+                if let session {
+                    Button("Open") { Task { await store.openOperator() } }
+                    if store.canStop(session) {
+                        Button("Stop") { Task { await store.stopOperator() } }
+                    }
+                    if store.operatorStatus?.isBusy != true {
+                        Button("Forget") { store.forgetOperator() }
+                            .help("Take it off here. Its conversation and checkout stay in \(Runners.label(of: session)).")
+                    }
+                }
+                Spacer()
+                Button("Log") { openWindow(id: "operator") }
+            }
+            if !store.operatorState.suggestions.isEmpty {
+                Divider()
+                Text("Suggested").font(.subheadline.weight(.semibold))
+                ForEach(store.operatorState.suggestions) { suggestion in
+                    if let task = store.task(suggestion.task) {
+                        Button {
+                            store.openTask = task.id
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(AppStore.label(task)).lineLimit(1)
+                                Text(suggestion.reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if !BoardAccess.enabled {
+                Button("Turn on the board in Settings…") { openSettings() }
+                    .buttonStyle(.link)
+            }
+        }
+        .padding(14)
+        .frame(width: 340)
+    }
+
+    private var sharedSpaces: String {
+        let names = store.projects.filter(\.operatorSees).map(\.name)
+        return names.isEmpty ? "no space yet (Edit space, Operator)" : names.joined(separator: ", ")
+    }
+}
+
+/// On a card the operator suggested: why, and the user's two answers.
+struct SuggestionBadge: View {
+    @Environment(AppStore.self) private var store
+    let suggestion: OperatorSuggestion
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "steeringwheel").font(.system(size: 9, weight: .bold))
+                Text("Suggested").font(.caption.weight(.medium))
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .foregroundStyle(.blue)
+            .background(Color.blue.opacity(0.15), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("The operator suggests starting this: \(suggestion.reason)")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("The operator suggests starting this").font(.headline)
+                Text(suggestion.reason).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                HStack {
+                    if let column = store.queueColumn {
+                        Button("Queue for agents") {
+                            showing = false
+                            store.answerSuggestion(suggestion.task, queue: true)
+                        }
+                        .help("Moves the card to “\(column.displayName)”, where the agent queue starts it.")
+                    }
+                    Button("Dismiss") {
+                        showing = false
+                        store.answerSuggestion(suggestion.task, queue: false)
+                    }
+                    .help("Not suggested again until the card moves to another column.")
+                }
+            }
+            .padding(14)
+            .frame(width: 320)
+        }
+    }
+}

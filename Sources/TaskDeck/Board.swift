@@ -1,10 +1,18 @@
 import Foundation
 
-/// How far an operator session may go in a space (`Project.operatorLevel`). Only `off` and
-/// `suggest` are offered so far; `act` exists so the data version need not change again when the
-/// operator gets to act on its own.
-enum OperatorLevel: String, Codable, CaseIterable {
+/// How far an operator session may go in a space (`Project.operatorLevel`): `suggest` reads,
+/// waits for news, suggests and writes in the log; `act` also moves cards.
+enum OperatorLevel: String, Codable, CaseIterable, Identifiable {
     case off, suggest, act
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .suggest: return "Suggest"
+        case .act: return "Suggest and move cards"
+        }
+    }
 }
 
 extension Project {
@@ -19,8 +27,13 @@ struct BoardRequest: Codable, Equatable {
     static let version = 1
 
     enum Verb: String, Codable, CaseIterable {
-        case spaces, columns, list, show, move, log
+        case spaces, columns, list, show, move, log, wait, suggest, unsuggest
     }
+
+    /// `wait` gives up after this many seconds without news, unless told otherwise. Under the
+    /// ten minutes Claude Code lets a command run in the foreground.
+    static let waitDefault = 540
+    static let waitLimit = 1800
 
     var v = BoardRequest.version
     var verb: Verb
@@ -28,6 +41,10 @@ struct BoardRequest: Codable, Equatable {
     var column: String?
     var task: String?
     var text: String?
+    /// `wait`: the cursor the last `wait` returned.
+    var since: String?
+    /// `wait`: seconds to wait for news.
+    var timeout: Int?
 }
 
 /// The answer: `ok` with whatever the verb returns, or an error the command prints.
@@ -41,6 +58,11 @@ struct BoardReply: Codable, Equatable {
     var tasks: [BoardTask]?
     var task: BoardTask?
     var logged: OperatorLogEntry?
+    /// `wait`: the news, oldest first, and the cursor to pass to the next `wait`.
+    var events: [OperatorEvent]?
+    var cursor: String?
+    /// `wait`: TaskDeck restarted since the cursor was given, so news in between may be missing.
+    var restarted: Bool?
 
     static func failure(_ message: String, candidates: [BoardTaskRef]? = nil) -> BoardReply {
         BoardReply(ok: false, error: message, candidates: candidates)
@@ -89,6 +111,8 @@ struct BoardTask: Codable, Equatable {
     var queueNote: String?
     /// The Mac the agent queue starts it on, by name.
     var runOn: String?
+    /// Why the operator suggested starting it, while that suggestion stands.
+    var suggested: String?
     var sessions: [BoardSession]
     var pullRequests: [BoardPullRequest]
 }
@@ -227,13 +251,14 @@ extension AppStore {
             description: detailed && task.ref.isEmpty ? task.draft : nil,
             queueNote: task.queueNote,
             runOn: task.runOn.map { hostName($0) },
+            suggested: operatorState.suggestion(for: task.id)?.reason,
             sessions: sessions,
             pullRequests: task.pullRequestList.map(BoardPullRequest.init))
     }
 
     /// Answers one request from `board.sock`. Reads are not logged (an operator reads all the
     /// time); every change is, by the app, whatever the caller says about it.
-    func answer(board request: BoardRequest) -> BoardReply {
+    func answer(board request: BoardRequest) async -> BoardReply {
         guard BoardAccess.enabled else { return .failure("The board is not shared on this Mac (Settings, Agents).") }
         guard request.v == BoardRequest.version else {
             return .failure("This TaskDeck speaks board version \(BoardRequest.version), not \(request.v). Use the TaskDeck command inside the running app.")
@@ -293,9 +318,13 @@ extension AppStore {
             guard let name = request.column, let column = BoardMatch.column(name, in: columns) else {
                 return .failure("No column “\(request.column ?? "")”.")
             }
+            guard project(task.projectId)?.operatorAccess == .act else {
+                return .failure("Moving cards in this space needs “Suggest and move cards” (Edit space, Operator). Suggest it instead.")
+            }
             guard task.status != column.id else { return BoardReply(ok: true, task: boardTask(task, detailed: false)) }
             let from = self.column(task.status)?.displayName ?? task.status
             operatorMove(task.id, to: column.id)
+            observeOperatorBoard(quiet: [task.id])
             let entry = logOperator(.board, "Moved “\(Self.label(task))” from \(from) to \(column.displayName).", task: task.id)
             guard let moved = self.task(task.id) else { return .failure("The task went away.") }
             return BoardReply(ok: true, task: boardTask(moved, detailed: false), logged: entry)
@@ -311,6 +340,23 @@ extension AppStore {
                 }
             }
             return BoardReply(ok: true, logged: logOperator(.operator, text, task: taskId))
+
+        case .wait:
+            let timeout = min(max(request.timeout ?? BoardRequest.waitDefault, 1), BoardRequest.waitLimit)
+            guard operatorWaits < 4 else { return .failure("Four waits are already open. Wait in one place only.") }
+            return await waitForOperatorEvents(since: request.since, timeout: timeout)
+
+        case .suggest:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return suggestOperator(task, reason: request.text ?? "")
+            }
+
+        case .unsuggest:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return unsuggestOperator(task)
+            }
         }
     }
 

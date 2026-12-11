@@ -17,6 +17,11 @@ final class BoardTests: XCTestCase {
                        BoardRequest(verb: .move, column: "In Progress", task: "ABC-1"))
         XCTAssertEqual(try BoardCommand.parse(["log", "Looked", "at", "it", "--task", "#3"]).get(),
                        BoardRequest(verb: .log, task: "#3", text: "Looked at it"))
+        XCTAssertEqual(try BoardCommand.parse(["wait", "--since", "ab12:7", "--timeout", "60"]).get(),
+                       BoardRequest(verb: .wait, since: "ab12:7", timeout: 60))
+        XCTAssertEqual(try BoardCommand.parse(["suggest", "#3", "Clear", "and", "small"]).get(),
+                       BoardRequest(verb: .suggest, task: "#3", text: "Clear and small"))
+        XCTAssertEqual(try BoardCommand.parse(["unsuggest", "#3"]).get(), BoardRequest(verb: .unsuggest, task: "#3"))
     }
 
     func testRefusesWrongArguments() {
@@ -28,6 +33,10 @@ final class BoardTests: XCTestCase {
         XCTAssertThrowsError(try BoardCommand.parse(["list", "--space"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["list", "--path", "/tmp"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["log"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["wait", "--timeout", "0"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["wait", "--timeout", "99999"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["list", "--since", "x:1"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["suggest", "#1"]).get())
         // Help is not an error: no message, and the command exits 0.
         XCTAssertEqual(BoardCommand.parse(["--help"]), .failure(BoardCommand.Problem("")))
     }
@@ -88,12 +97,12 @@ final class BoardTests: XCTestCase {
         let board = BoardTask(
             id: UUID(), ref: "WEB-9", title: "Title", url: "https://x", space: "Space", spaceId: UUID(), column: "todo",
             columnName: "To Do", role: "backlog", trackerStatus: "New", trackerType: "Bug", assignee: "Me", due: Date(),
-            description: "Draft", queueNote: "repository", runOn: "This Mac", sessions: [session],
+            description: "Draft", queueNote: "repository", runOn: "This Mac", suggested: "Small and clear", sessions: [session],
             pullRequests: [BoardPullRequest(pr)])
         let object = try JSONSerialization.jsonObject(with: BoardCoding.encoder.encode(board)) as! [String: Any]
         XCTAssertEqual(Set(object.keys), [
             "id", "ref", "title", "url", "space", "spaceId", "column", "columnName", "role", "trackerStatus",
-            "trackerType", "assignee", "due", "description", "queueNote", "runOn", "sessions", "pullRequests",
+            "trackerType", "assignee", "due", "description", "queueNote", "runOn", "suggested", "sessions", "pullRequests",
         ])
         let sessionKeys = Set(((object["sessions"] as! [[String: Any]])[0]).keys)
         XCTAssertEqual(sessionKeys, ["id", "runner", "mac", "name", "repository", "startedAt", "queued", "state", "ask", "lastMessage"])
