@@ -12,6 +12,10 @@ enum BoardCommand {
       show <task>                         One task, with its sessions and pull requests
       move <task> <column>                Move a card (asks nothing, sends nothing to the tracker)
       log <text> [--task <task>]          Write a line in the operator log
+      wait [--since <cursor>] [--timeout <seconds>]
+                                          Wait for news on the board (540 s at most by default)
+      suggest <task> <reason>             Suggest starting a task; shown on its card
+      unsuggest <task>                    Take a suggestion back
     A task is its ticket reference (#123, ABC-12, repo#4), its address or the start of its id.
     A column or space is its name or id.
     """
@@ -61,7 +65,7 @@ enum BoardCommand {
         while let word = words.popFirst() {
             if word.hasPrefix("--") {
                 let name = String(word.dropFirst(2))
-                guard ["space", "column", "task"].contains(name) else { return .failure(Problem("Unknown option \(word).")) }
+                guard ["space", "column", "task", "since", "timeout"].contains(name) else { return .failure(Problem("Unknown option \(word).")) }
                 guard let value = words.popFirst(), !value.isEmpty else { return .failure(Problem("\(word) needs a value.")) }
                 options[name] = value
             } else {
@@ -70,6 +74,9 @@ enum BoardCommand {
         }
 
         var request = BoardRequest(verb: verb)
+        if verb != .wait, options["since"] != nil || options["timeout"] != nil {
+            return .failure(Problem("--since and --timeout are for “wait”."))
+        }
         switch verb {
         case .spaces, .columns:
             guard rest.isEmpty, options.isEmpty else { return .failure(Problem("“\(verb.rawValue)” takes nothing more.")) }
@@ -90,6 +97,24 @@ enum BoardCommand {
             }
             request.text = rest.joined(separator: " ")
             request.task = options["task"]
+        case .wait:
+            guard rest.isEmpty, options["space"] == nil, options["column"] == nil, options["task"] == nil else {
+                return .failure(Problem("“wait” takes only --since and --timeout."))
+            }
+            request.since = options["since"]
+            if let text = options["timeout"] {
+                guard let seconds = Int(text), seconds > 0, seconds <= BoardRequest.waitLimit else {
+                    return .failure(Problem("--timeout is a number of seconds, 1 to \(BoardRequest.waitLimit)."))
+                }
+                request.timeout = seconds
+            }
+        case .suggest:
+            guard rest.count >= 2, options.isEmpty else { return .failure(Problem("“suggest” takes a task and the reason.")) }
+            request.task = rest[0]
+            request.text = rest.dropFirst().joined(separator: " ")
+        case .unsuggest:
+            guard rest.count == 1, options.isEmpty else { return .failure(Problem("“unsuggest” takes one task.")) }
+            request.task = rest[0]
         }
         return .success(request)
     }
@@ -108,7 +133,9 @@ enum BoardCommand {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return .failure(closed) }
         defer { close(fd) }
-        var timeout = timeval(tv_sec: 15, tv_usec: 0)
+        // `wait` holds the connection until news comes or its own time runs out.
+        let seconds = request.verb == .wait ? (request.timeout ?? BoardRequest.waitDefault) + 30 : 15
+        var timeout = timeval(tv_sec: seconds, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var on: Int32 = 1

@@ -4,7 +4,7 @@ import Foundation
 /// Only processes of this user on this Mac reach it: the file is 0600 and each connection's
 /// user is checked. One line of JSON in, one line out, then the connection closes.
 final class BoardServer: @unchecked Sendable {
-    typealias Handler = @MainActor @Sendable (BoardRequest) -> BoardReply
+    typealias Handler = @MainActor @Sendable (BoardRequest) async -> BoardReply
 
     static let timeout = 5
     static let maxRequest = 64 * 1024
@@ -82,6 +82,7 @@ final class BoardServer: @unchecked Sendable {
     private func serve(_ client: Int32) {
         defer { close(client) }
         _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
+        // Only the request has a deadline here: the answer to `wait` may take many minutes.
         var timeout = timeval(tv_sec: Self.timeout, tv_usec: 0)
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -143,7 +144,7 @@ extension AppStore {
         if BoardAccess.enabled {
             guard boardServer == nil else { return }
             let server = BoardServer(path: BoardCoding.socketURL.path) { [weak self] request in
-                self?.answer(board: request) ?? .failure("TaskDeck is closing.")
+                await self?.answer(board: request) ?? .failure("TaskDeck is closing.")
             }
             do {
                 try server.start()

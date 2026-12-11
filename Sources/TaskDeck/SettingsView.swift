@@ -612,10 +612,26 @@ private struct OperatorSection: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @AppStorage(BoardAccess.key) private var on = false
+    @AppStorage(OperatorHome.Key.runner) private var runner = ""
+    @AppStorage(OperatorHome.Key.agent) private var agent = ""
 
     var body: some View {
         Section("Operator") {
             Toggle("Let an operator session use the board", isOn: $on)
+            if on {
+                Picker("Run the operator in", selection: $runner) {
+                    Text("Same as sessions (\(Runners.resolve(store.sessionRunner).label))").tag("")
+                    ForEach(Runners.all, id: \.id) { Text($0.label).tag($0.id) }
+                }
+                Picker("Operator agent", selection: $agent) {
+                    Text("Same as sessions").tag("")
+                    ForEach(store.operatorRunner.agents, id: \.id) { Text($0.label).tag($0.id) }
+                }
+                if !store.operatorRunner.capabilities.contains(.startsAlone) {
+                    Text("A session in \(store.operatorRunner.label) needs you to begin it: Start opens it and waits for you to send the first message.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let problem = store.boardProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
             }
@@ -626,7 +642,7 @@ private struct OperatorSection: View {
                      : "Shared spaces: \(shared.joined(separator: ", ")).")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("Processes of your user on this Mac can then run “TaskDeck board” to list the tasks of the spaces shared with the operator, with their sessions and pull requests, move cards and write in the operator log. They never get the tasks' notes, reminders or tracked time, and nothing goes to a tracker or to GitHub. Every move is written in the log. This setting is for this Mac only.")
+            Text("Processes of your user on this Mac can then run “TaskDeck board” to list the tasks of the spaces shared with the operator, with their sessions and pull requests, wait for news on them, suggest tasks to start, move cards where the space allows it and write in the operator log. They never get the tasks' notes, reminders or tracked time, and nothing goes to a tracker or to GitHub. Every change is written in the log. The operator itself is started from the steering wheel in the board's toolbar, in its own folder (TaskDeck's Application Support folder, operator). These settings are for this Mac only.")
                 .font(.caption).foregroundStyle(.secondary)
             LabeledContent("Operator log") {
                 Button("Show") { openWindow(id: "operator") }

@@ -105,6 +105,8 @@ extension AppStore {
     /// Orca is only asked in the background when a notification depends on the answer.
     var watchesSessionsInBackground: Bool {
         queueNeedsAttention || notify.sessions || notify.pullRequests || notify.badge == .waiting
+            // The operator waits for sessions to stop, and watches its own.
+            || operatorState.session != nil || operatorWaits > 0
             // Or the Mac would stay awake, or fall asleep, on what a session was doing when the app was last in front.
             || KeepAwake.Prefs.current.watchesSessions
     }

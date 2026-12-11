@@ -125,7 +125,22 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   fields). The command never reads or writes `data.json`, which the app does not watch. Every
   change through the socket is written by the app in the operator log (`OperatorLog.swift`,
   `operator-log.json`, this Mac only); reads are not logged. `operatorMove` moves like the app's
-  own moves: no status question, nothing sent, no timer started.
+  own moves: no status question, nothing sent, no timer started. `move` needs the space at
+  `OperatorLevel.act`; `suggest` only shows a chip on the card, and the user's Queue is an
+  ordinary `move`.
+- The operator is a session like any other, started from the toolbar's steering wheel in the
+  runner and agent chosen in Settings, Agents, Operator (per Mac). It runs in `operator/` beside
+  `data.json` (`OperatorHome.swift`): a local git repository with no remote, holding the runbook
+  (`CLAUDE.md` and `AGENTS.md`, the same text), `bin/taskdeck` and Claude Code settings that
+  allow only that script. The app rewrites and commits it before each start; raise
+  `OperatorHome.version` when the runbook changes, and keep every verb in it (`OperatorTests`).
+  Its session and suggestions are in `operator-state.json`, this Mac only, never synced.
+- `board wait` returns news worked out by comparing the board between looks
+  (`OperatorEvents.changes`), numbered per run of the app with a cursor `<run>:<n>`. The board is
+  looked at every second while a wait is open and every session-loop round while an operator
+  exists; nothing is recorded when there is neither. A change the operator made itself
+  (`observeOperatorBoard(quiet:)`) is not told back to it. A new kind of news is one more case
+  there, never a separate notification path.
 - "Keep this Mac awake" (`KeepAwake.swift`) is per Mac, in `UserDefaults`: an idle-sleep assertion
   held whenever the app is open, or only while a ticked rule holds (a session of this Mac working
   or monitoring, a task waiting in the agents' column for this Mac). `applyKeepAwake` runs every

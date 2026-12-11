@@ -17,6 +17,7 @@ struct BoardView: View {
     @State private var showPending = false
     @State private var showRunning = false
     @State private var showWaiting = false
+    @AppStorage(BoardAccess.key) private var boardShared = false
     /// The window's tab: "overview" (the first page), "board" or "goals". Remembered between launches.
     @AppStorage("mainTab") private var tab = "overview"
     /// The goal open in the Goals tab, by id.
@@ -685,6 +686,9 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             // Keeps the search field a pill of its own: without it the buttons that follow share its glass.
             searchGap
             ToolbarItemGroup(placement: .primaryAction) {
+                if boardShared {
+                    OperatorToolbarButton()
+                }
                 let waiting = store.waitingItems.count
                 Button { showWaiting.toggle() } label: {
                     HStack(spacing: 3) {
@@ -1176,6 +1180,11 @@ struct AppCommands: Commands {
             Button("Show Archive") { board?.showArchive() }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(board == nil)
+            Divider()
+            Button("Start Operator") { Task { await store.startOperator() } }
+                .disabled(!BoardAccess.enabled || store.operatorRunning || store.operatorStarting)
+            Button("Open Operator") { Task { await store.openOperator() } }
+                .disabled(store.operatorState.session == nil)
             Button("Operator Log") { openWindow(id: "operator") }
         }
         CommandGroup(before: .toolbar) {
@@ -1545,6 +1554,9 @@ struct TaskCard: View {
         }
         if store.role(of: task.status) == .agents {
             QueueBadge(task: task)
+        }
+        if let suggestion = store.operatorState.suggestion(for: task.id), !task.archived {
+            SuggestionBadge(suggestion: suggestion)
         }
         if task.startRequest != nil {
             StartRequestBadge(task: task)

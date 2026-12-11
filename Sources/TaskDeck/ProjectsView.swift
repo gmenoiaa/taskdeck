@@ -195,10 +195,11 @@ struct ProjectEditor: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Section("Operator") {
-                        Toggle("Share this space with the operator",
-                               isOn: Binding(get: { project.operatorSees },
-                                             set: { project.operatorLevel = $0 ? OperatorLevel.suggest.rawValue : nil }))
-                        Text("An operator session can then see this space's tasks, with their tickets, sessions and pull requests, and move its cards, when this Mac shares its board (Settings, Agents, Operator). Never the notes, reminders or tracked time.")
+                        Picker("Operator", selection: Binding(get: { project.operatorAccess },
+                                                              set: { project.operatorLevel = $0 == .off ? nil : $0.rawValue })) {
+                            ForEach(OperatorLevel.allCases) { Text($0.label).tag($0) }
+                        }
+                        Text("Suggest: the operator session sees this space's tasks, with their tickets, sessions and pull requests, waits for news on them, and suggests tasks to start on their cards. Suggest and move cards: it can also move this space's cards. Only when this Mac shares its board (Settings, Agents, Operator). Never the notes, reminders or tracked time.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Section("Review") {
