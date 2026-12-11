@@ -1,0 +1,154 @@
+import XCTest
+@testable import TaskDeck
+
+final class BoardTests: XCTestCase {
+    private func task(_ ref: String, title: String = "Task", project: UUID? = nil) -> TaskItem {
+        TaskItem(projectId: project, ref: ref, title: title)
+    }
+
+    // MARK: Arguments
+
+    func testParsesEachVerb() throws {
+        XCTAssertEqual(try BoardCommand.parse(["spaces"]).get(), BoardRequest(verb: .spaces))
+        XCTAssertEqual(try BoardCommand.parse(["list", "--space", "Apideck", "--column", "Review"]).get(),
+                       BoardRequest(verb: .list, space: "Apideck", column: "Review"))
+        XCTAssertEqual(try BoardCommand.parse(["show", "#12"]).get(), BoardRequest(verb: .show, task: "#12"))
+        XCTAssertEqual(try BoardCommand.parse(["move", "ABC-1", "In Progress"]).get(),
+                       BoardRequest(verb: .move, column: "In Progress", task: "ABC-1"))
+        XCTAssertEqual(try BoardCommand.parse(["log", "Looked", "at", "it", "--task", "#3"]).get(),
+                       BoardRequest(verb: .log, task: "#3", text: "Looked at it"))
+    }
+
+    func testRefusesWrongArguments() {
+        XCTAssertThrowsError(try BoardCommand.parse([]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["merge", "#1"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["move", "#1"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["show"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["list", "--task", "#1"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["list", "--space"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["list", "--path", "/tmp"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["log"]).get())
+        // Help is not an error: no message, and the command exits 0.
+        XCTAssertEqual(BoardCommand.parse(["--help"]), .failure(BoardCommand.Problem("")))
+    }
+
+    // MARK: Finding a task
+
+    func testFindsATaskByItsReferenceAddressOrId() {
+        var github = task("unify#13", title: "GitHub one")
+        github.url = "https://github.com/o/unify/issues/13"
+        let redmine = task("4521", title: "Redmine one")
+        let jira = task("WEB-7", title: "Jira one")
+        let all = [github, redmine, jira]
+        XCTAssertEqual(BoardMatch.task("#4521", in: all), .one(redmine))
+        XCTAssertEqual(BoardMatch.task("4521", in: all), .one(redmine))
+        XCTAssertEqual(BoardMatch.task("web-7", in: all), .one(jira))
+        XCTAssertEqual(BoardMatch.task("unify#13", in: all), .one(github))
+        XCTAssertEqual(BoardMatch.task("https://github.com/o/unify/issues/13", in: all), .one(github))
+        XCTAssertEqual(BoardMatch.task(jira.id.uuidString, in: all), .one(jira))
+        XCTAssertEqual(BoardMatch.task(String(jira.id.uuidString.prefix(8)).lowercased(), in: all), .one(jira))
+        XCTAssertEqual(BoardMatch.task("13", in: all), .one(github))
+        XCTAssertEqual(BoardMatch.task("#7", in: all), .one(jira))
+        let other = task("api#13")
+        XCTAssertEqual(BoardMatch.task("13", in: all + [other]), .many([github, other]))
+        XCTAssertEqual(BoardMatch.task("nothing", in: all), .none)
+        // Too short to be taken for an id prefix.
+        XCTAssertEqual(BoardMatch.task("ab", in: all), .none)
+    }
+
+    func testTheSameReferenceInTwoSpacesIsAmbiguous() {
+        let one = task("12", project: UUID())
+        let two = task("12", project: UUID())
+        XCTAssertEqual(BoardMatch.task("#12", in: [one, two]), .many([one, two]))
+    }
+
+    func testFindsAColumnByIdOrName() {
+        let columns = BoardColumn.defaults
+        XCTAssertEqual(BoardMatch.column("review", in: columns)?.id, "review")
+        XCTAssertEqual(BoardMatch.column("in progress", in: columns)?.id, "inProgress")
+        XCTAssertNil(BoardMatch.column("Hold", in: columns))
+    }
+
+    // MARK: What goes out
+
+    /// What a task carries out of the app is a fixed list of fields. A new one must be added
+    /// here on purpose, after checking it is not a note, a reminder, tracked time or a path.
+    func testATaskGoesOutWithOnlyTheListedFields() throws {
+        let session = BoardSession(id: UUID(), runner: "orca", mac: "This Mac", name: "web-9", repository: "web",
+                                   startedAt: Date(), queued: true, state: "working", ask: "May I?", lastMessage: "Done")
+        var pr = TaskPullRequest(slug: "o/web", number: 4)
+        pr.state = "open"
+        pr.title = "Fix"
+        pr.checks = "failing"
+        pr.approved = false
+        pr.changesRequested = false
+        pr.waiting = 1
+        pr.conflict = false
+        pr.draft = false
+        let board = BoardTask(
+            id: UUID(), ref: "WEB-9", title: "Title", url: "https://x", space: "Space", spaceId: UUID(), column: "todo",
+            columnName: "To Do", role: "backlog", trackerStatus: "New", trackerType: "Bug", assignee: "Me", due: Date(),
+            description: "Draft", queueNote: "repository", runOn: "This Mac", sessions: [session],
+            pullRequests: [BoardPullRequest(pr)])
+        let object = try JSONSerialization.jsonObject(with: BoardCoding.encoder.encode(board)) as! [String: Any]
+        XCTAssertEqual(Set(object.keys), [
+            "id", "ref", "title", "url", "space", "spaceId", "column", "columnName", "role", "trackerStatus",
+            "trackerType", "assignee", "due", "description", "queueNote", "runOn", "sessions", "pullRequests",
+        ])
+        let sessionKeys = Set(((object["sessions"] as! [[String: Any]])[0]).keys)
+        XCTAssertEqual(sessionKeys, ["id", "runner", "mac", "name", "repository", "startedAt", "queued", "state", "ask", "lastMessage"])
+    }
+
+    func testOnlySharedSpacesAreSeen() {
+        var space = Project(name: "Shared")
+        XCTAssertFalse(space.operatorSees)
+        space.operatorLevel = OperatorLevel.suggest.rawValue
+        XCTAssertTrue(space.operatorSees)
+        space.operatorLevel = "something newer"
+        XCTAssertFalse(space.operatorSees)
+    }
+
+    func testRequestAndReplyRoundTrip() throws {
+        let request = BoardRequest(verb: .move, column: "Review", task: "#1")
+        let line = try BoardCoding.encoder.encode(request)
+        XCTAssertFalse(line.contains(UInt8(ascii: "\n")))
+        XCTAssertEqual(try BoardCoding.decoder.decode(BoardRequest.self, from: line), request)
+        let reply = BoardReply.failure("Two", candidates: [BoardTaskRef(id: UUID(), ref: "#1", title: "A")])
+        XCTAssertEqual(try BoardCoding.decoder.decode(BoardReply.self, from: BoardCoding.encoder.encode(reply)), reply)
+    }
+
+    func testTheLogKeepsTheNewestLines() {
+        var entries: [OperatorLogEntry] = []
+        for i in 0..<(OperatorLog.kept + 5) {
+            entries = OperatorLog.appending(OperatorLogEntry(source: .operator, text: "\(i)"), to: entries)
+        }
+        XCTAssertEqual(entries.count, OperatorLog.kept)
+        XCTAssertEqual(entries.last?.text, "\(OperatorLog.kept + 4)")
+        XCTAssertEqual(entries.first?.text, "5")
+    }
+
+    /// The server and the command against each other, on a socket of the test's own.
+    func testServerAnswersTheCommand() throws {
+        let path = NSTemporaryDirectory() + "td-\(UUID().uuidString.prefix(6)).sock"
+        let server = BoardServer(path: path) { request in
+            BoardReply(ok: true, error: nil, columns: [BoardColumnInfo(id: request.verb.rawValue, name: "x", role: "normal", tasks: 0)])
+        }
+        try server.start()
+        defer { server.stop() }
+        let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+        // The command is another process in real use; here it runs off the main thread, which
+        // the handler needs and `wait` keeps turning.
+        let answered = expectation(description: "answer")
+        var result: Result<BoardReply, BoardCommand.Problem>?
+        DispatchQueue.global().async {
+            result = BoardCommand.send(BoardRequest(verb: .columns), to: path)
+            answered.fulfill()
+        }
+        wait(for: [answered], timeout: 10)
+        XCTAssertEqual(try result?.get().columns?.first?.id, "columns")
+        server.stop()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        XCTAssertThrowsError(try BoardCommand.send(BoardRequest(verb: .columns), to: path).get())
+    }
+}

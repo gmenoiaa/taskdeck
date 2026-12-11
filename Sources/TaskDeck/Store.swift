@@ -238,6 +238,12 @@ final class AppStore {
     var syncServerProblem: String?
     var syncListening: String?
     @ObservationIgnored var peerServer: PeerServer?
+    /// `board.sock`, open while this Mac shares its board with an operator (`BoardServer.swift`).
+    @ObservationIgnored var boardServer: BoardServer?
+    /// Why `board.sock` could not be opened; nil while it is open or not wanted.
+    var boardProblem: String?
+    /// What the operator did and said, this Mac's own (`OperatorLog.swift`).
+    var operatorLog: [OperatorLogEntry] = []
     @ObservationIgnored var syncTask: Task<Void, Never>?
     @ObservationIgnored var syncLoop: Task<Void, Never>?
     /// Set while merged records are put in place, so that save does not send them straight back.
@@ -271,6 +277,8 @@ final class AppStore {
         Task { @MainActor [weak self] in self?.applySyncSettings() }
         startUpdateChecks()
         applyKeepAwake()
+        operatorLog = OperatorLog.load()
+        applyBoardAccess()
         // Said outright: whether `didSet` runs for values set during init is easy to get wrong.
         Notifier.sound = notify.sound
         Notifier.channelSettings = notify.channels
@@ -363,6 +371,7 @@ final class AppStore {
                     }
                     self?.stopAll()
                     self?.save()
+                    self?.boardServer?.stop()
                 }
             })
 
@@ -709,6 +718,22 @@ final class AppStore {
         save()
         // Only here, where the user moved the card: the agent queue and merges set the column themselves.
         if changedColumn, let column = column(columnId) { askStatus(afterMoving: id, to: column) }
+    }
+
+    /// A move asked for through `board.sock`. Like the moves the app makes itself (the agent queue,
+    /// a merge) it asks nothing about the ticket and sends nothing to the tracker, and it starts
+    /// no timer: the operator moving a card is not the user starting on it. Entering the agents'
+    /// column queues the task as a drag does; Done stops this Mac's timer on it.
+    func operatorMove(_ id: UUID, to columnId: String) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }), column(columnId) != nil,
+              !tasks[i].archived, tasks[i].status != columnId else { return }
+        tasks[i].status = columnId
+        tasks[i].noteMove(to: columnId)
+        tasks[i].order = nextOrder
+        tasks[i].queueNote = nil
+        if role(of: columnId) == .agents { tasks[i].runOn = queueTarget }
+        if role(of: columnId) == .done { closeEntries(at: i, localOnly: true) }
+        save()
     }
 
     /// Puts a task just above another one in a column, or last when `target` is nil, changing

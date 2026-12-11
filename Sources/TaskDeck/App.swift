@@ -8,7 +8,7 @@ struct TaskDeckApp: App {
     init() {
         // Before the store: a command run from the terminal must not load or touch the user's data.
         if let status = MergeCommand.runIfAsked(CommandLine.arguments) ?? PeerCommand.runIfAsked(CommandLine.arguments)
-            ?? AttachCommand.runIfAsked(CommandLine.arguments) {
+            ?? AttachCommand.runIfAsked(CommandLine.arguments) ?? BoardCommand.runIfAsked(CommandLine.arguments) {
             exit(status)
         }
         _store = State(initialValue: AppStore())
@@ -33,6 +33,13 @@ struct TaskDeckApp: App {
                 .environment(store)
         }
         .menuBarExtraStyle(.window)
+
+        Window("Operator Log", id: "operator") {
+            OperatorLogView()
+                .environment(store)
+                .tint(Theme.accent)
+        }
+        .defaultSize(width: 640, height: 480)
 
         Settings {
             SettingsView()

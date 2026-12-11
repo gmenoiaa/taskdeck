@@ -194,6 +194,13 @@ struct ProjectEditor: View {
                         Text("The agent is preselected when you start a session from one of this space's tasks, and the agent queue uses it. The repositories are offered first, and their worktrees named after a ticket show on that task. Sessions also use the directory Claude Code keeps its settings, MCP servers and logs in, and the account the agent's gh commands run as.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    Section("Operator") {
+                        Toggle("Share this space with the operator",
+                               isOn: Binding(get: { project.operatorSees },
+                                             set: { project.operatorLevel = $0 ? OperatorLevel.suggest.rawValue : nil }))
+                        Text("An operator session can then see this space's tasks, with their tickets, sessions and pull requests, and move its cards, when this Mac shares its board (Settings, Agents, Operator). Never the notes, reminders or tracked time.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Section("Review") {
                         Picker("Review sends", selection: Binding(get: { project.review },
                                                                   set: { project.reviewDetail = $0 == .status ? nil : $0.rawValue })) {
