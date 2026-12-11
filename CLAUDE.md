@@ -91,6 +91,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   edits. `TaskDeck serve <file> [port]` and `TaskDeck sync <file> <peer>` are a data-file peer for
   testing on one Mac; run them from the installed app (`/Applications/TaskDeck.app/Contents/MacOS/TaskDeck`),
   since the firewall drops an unsigned debug build.
+- Changes reach the other Macs at once, two ways. A save syncs 0.5 s later, never more than
+  1.5 s after the first unsent change (`syncWait`), and skips it when a watching Mac already took
+  it. And each Mac keeps a watch (`PeerWatch.swift`, `PeerRoute.watch`) on every Mac whose sync
+  reply listed `PeerFeature.watch`: a signed request the other holds up to 20 s, answering when
+  its records' `SyncDigest` changes; news starts a normal sync. A watch is a long poll on the
+  same signed request/answer, not a kept-open socket: keep it that way, so there is one protocol
+  to secure, and it still works when only one Mac can reach the other. The path is signed, so a
+  sync cannot be replayed as a watch. Watches stop at sleep, a setting change or a failed sync;
+  the next sync that goes through starts them again. The 120 s loop stays as the safety net.
 - A sync that fails says which kind (`PeerSync.swift`): `PeerUnreachable` is a Mac that did not
   answer (asleep, off), which is not warned about once it has synced before; `PeerRefusal` carries
   the other Mac's data version, and a newer one makes this Mac look for an update at once

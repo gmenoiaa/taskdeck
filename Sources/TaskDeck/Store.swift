@@ -210,7 +210,17 @@ final class AppStore {
 
     /// Stamps of the synced records, and the records as last saved, to see what a save changes.
     @ObservationIgnored var syncMeta = SyncMeta()
-    @ObservationIgnored var savedRecords: [String: Data] = [:]
+    @ObservationIgnored var savedRecords: [String: Data] = [:] {
+        didSet {
+            guard savedRecords != oldValue else { return }
+            recordsGeneration += 1
+            cachedDigest = nil
+        }
+    }
+    /// Counts changes to `savedRecords` in this run, so a watch can tell one happened without
+    /// comparing the records (`PeerWatch.swift`).
+    @ObservationIgnored var recordsGeneration = 0
+    @ObservationIgnored var cachedDigest: String?
     /// Syncing with the user's other Macs over Tailscale (`PeerSync.swift`).
     var syncEnabled = false
     var syncPeers: [String] = []
@@ -266,7 +276,15 @@ final class AppStore {
     @ObservationIgnored var scoutsFinishing: Set<UUID> = []
     var scoutStarting: Set<UUID> = []
     @ObservationIgnored var syncTask: Task<Void, Never>?
+    /// The first change the scheduled sync is waiting to send, so later ones cannot put it off
+    /// past `syncMaxDelay`.
+    @ObservationIgnored var syncPendingSince: Date?
     @ObservationIgnored var syncLoop: Task<Void, Never>?
+    /// The watch on each other Mac (`PeerWatch.swift`), by peer as listed, with an id so a loop
+    /// that ends does not remove the one that replaced it.
+    @ObservationIgnored var watchLoops: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// The watch each other Mac holds here, by `Machine.id`: a newer one ends the older.
+    @ObservationIgnored var watchTurns: [String: UUID] = [:]
     /// Set while merged records are put in place, so that save does not send them straight back.
     @ObservationIgnored var applyingSync = false
     /// The records as last sent to or received from the other Macs, to tell whether a save has anything new for them.

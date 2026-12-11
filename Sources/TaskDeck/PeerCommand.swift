@@ -55,7 +55,12 @@ enum PeerCommand {
     private static func serve(file: String, port: UInt16, secret: String) -> Int32 {
         guard let address = TailscaleAddress.current else { print("Tailscale is not connected."); return 1 }
         let peer = FilePeer(path: file)
-        let server = PeerServer(host: address, port: port, secret: { secret }, handler: { message in
+        let server = PeerServer(host: address, port: port, secret: { secret }, handler: { message, route in
+            // A file changes only when a sync writes it, so there is nothing to watch for; its
+            // answers name no `PeerFeature.watch`, so the app does not ask.
+            guard route == .sync else {
+                return PeerMessage(schema: SyncSchema.current, machine: identity(file), name: "File", error: "A data file cannot be watched.")
+            }
             do {
                 guard message.schema == SyncSchema.current else {
                     throw SyncMerge.Failure.otherSchema(mine: SyncSchema.current, theirs: message.schema)

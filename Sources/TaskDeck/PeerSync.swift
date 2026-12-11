@@ -15,6 +15,11 @@ struct PeerStatus: Equatable {
     var features: [String] = []
     /// The keys the other Mac said it lacks in its last answer, given in the next request.
     var wantsKeys: [String] = []
+    /// `SyncDigest` of the other Mac's records as last heard, which a watch waits to see change.
+    var digest: String?
+    /// A sync was asked for while one was in flight: run another once it ends, since the one in
+    /// flight left before the change.
+    var syncAgain = false
 }
 
 /// Sync has not gone through for a while: what the board and the menu bar say about it.
@@ -98,8 +103,18 @@ extension AppStore {
     static func syncWait(afterFailures failures: Int) -> Duration {
         failures > 0 && failures <= syncRetries.count ? syncRetries[failures - 1] : syncEvery
     }
-    /// After a change, a short wait gathers the next few changes into one sync.
-    static let syncDelay: Duration = .seconds(3)
+    /// After a change, a short wait gathers the next few changes into one sync...
+    static let syncDelay: TimeInterval = 0.5
+    /// ...but no more than this after the first of them: a Mac that saves every second or two
+    /// (sessions reporting in) would otherwise put the sync off until the loop's next round.
+    static let syncMaxDelay: TimeInterval = 1.5
+
+    /// How long the scheduled sync still waits, the first change it is waiting to send having
+    /// been at `firstChange`.
+    static func syncWait(firstChange: Date?, now: Date) -> TimeInterval {
+        let waited = now.timeIntervalSince(firstChange ?? now)
+        return max(0, min(syncDelay, syncMaxDelay - waited))
+    }
 
     var syncSecret: String? {
         let secret = Keychain.get(account: PeerAuth.secretAccount)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -115,6 +130,7 @@ extension AppStore {
         peerServer = nil
         syncLoop?.cancel()
         syncLoop = nil
+        stopWatches()
         syncListening = nil
         guard syncEnabled else { syncServerProblem = nil; return }
         guard saveBlocked == nil else { syncServerProblem = "This Mac is not saving its data, so it does not sync either."; return }
@@ -126,8 +142,9 @@ extension AppStore {
         }
         let server = PeerServer(host: address, port: PeerClient.defaultPort,
                                 secret: { Keychain.get(account: PeerAuth.secretAccount)?.trimmingCharacters(in: .whitespacesAndNewlines) },
-                                handler: { [weak self] message in
-                                    await self?.answer(message) ?? PeerMessage(schema: SyncSchema.current, machine: "", name: "", error: "Not ready.")
+                                handler: { [weak self] message, route in
+                                    let answer = route == .watch ? await self?.answerWatch(message) : await self?.answer(message)
+                                    return answer ?? PeerMessage(schema: SyncSchema.current, machine: "", name: "", error: "Not ready.")
                                 })
         server.onStateChange = { [weak self] problem in
             Task { @MainActor in
@@ -174,6 +191,9 @@ extension AppStore {
     func syncAfterWake() {
         wokeAt = Date()
         guard syncEnabled else { return }
+        // A watch sent before the sleep is waiting on a connection that is gone; the first sync
+        // starts them again.
+        stopWatches()
         if let server = peerServer { startSyncLoop(address: server.host) } else { applySyncSettings() }
     }
 
@@ -220,13 +240,20 @@ extension AppStore {
         syncEnabled && !syncPeers.isEmpty && records != syncedRecords
     }
 
-    /// A sync shortly after a change; another change before it starts moves it back.
+    /// A sync shortly after a change; another change before it starts moves it back, up to
+    /// `syncMaxDelay` after the first.
     func scheduleSync() {
+        let now = Date()
+        if syncPendingSince == nil { syncPendingSince = now }
+        let wait = Self.syncWait(firstChange: syncPendingSince, now: now)
         syncTask?.cancel()
         syncTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.syncDelay)
-            guard !Task.isCancelled else { return }
-            await self?.syncNow()
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            self.syncPendingSince = nil
+            // A Mac watching this one may have fetched the change already.
+            guard self.changedSinceSync(self.savedRecords) else { return }
+            await self.syncNow()
         }
     }
 
@@ -241,18 +268,29 @@ extension AppStore {
         // The other Mac lacks keys this one has: give them now rather than in two minutes. Once
         // only: its next answer no longer asks for what it got.
         for peer in again { _ = await sync(with: peer, secret: secret) }
+        updateWatches()
+    }
+
+    /// Syncs with one Mac, and again at once if it asked for keys this Mac can give.
+    func syncPeer(_ peer: String, secret: String) async {
+        if await sync(with: peer, secret: secret) { _ = await sync(with: peer, secret: secret) }
     }
 
     /// One round trip with one Mac. True when its answer asked for keys this Mac can give.
     private func sync(with peer: String, secret: String) async -> Bool {
         var status = peerStatus[peer] ?? PeerStatus()
-        guard !status.syncing else { return false }
+        guard !status.syncing else {
+            peerStatus[peer]?.syncAgain = true
+            return false
+        }
         status.syncing = true
+        status.syncAgain = false
         peerStatus[peer] = status
         var owesKeys = false
         do {
             var message = PeerMessage(schema: SyncSchema.current, machine: Machine.id, name: machineName,
                                       document: currentDocument())
+            message.digest = recordsDigest
             if KeyShare.enabled {
                 message.wantsKeys = missingKeys()
                 // Sealed for the Mac that answered last time; the first sync with a Mac cannot
@@ -270,6 +308,7 @@ extension AppStore {
             status.machine = reply.machine
             status.features = reply.features ?? []
             status.wantsKeys = reply.wantsKeys ?? []
+            status.digest = reply.digest
             status.lastSynced = Date()
             status.error = nil
             status.away = false
@@ -291,7 +330,12 @@ extension AppStore {
             status.away = error is PeerUnreachable
         }
         status.syncing = false
+        // Asked for meanwhile: kept from what is there now, not from the copy taken at the start.
+        status.syncAgain = peerStatus[peer]?.syncAgain ?? false
         peerStatus[peer] = status
+        if status.syncAgain, !Task.isCancelled {
+            return await sync(with: peer, secret: secret) || owesKeys
+        }
         return owesKeys
     }
 
@@ -348,6 +392,13 @@ extension AppStore {
             if let theirs = message.document {
                 reply.document = try mergeIn(theirs)
                 syncedRecords = savedRecords
+            }
+            // What both Macs now know of each other, so neither's watch takes this very sync
+            // for news. Theirs is as they sent it; they may still change by merging this answer.
+            reply.digest = recordsDigest
+            if let digest = message.digest,
+               let peer = peerStatus.first(where: { $0.value.machine == message.machine })?.key {
+                peerStatus[peer]?.digest = digest
             }
             // After the merge, so a space that just arrived counts: its key can be asked for.
             if KeyShare.enabled, let secret = syncSecret {

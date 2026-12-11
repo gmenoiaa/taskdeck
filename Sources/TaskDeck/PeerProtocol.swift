@@ -21,6 +21,12 @@ struct PeerMessage: Codable {
     var wantsKeys: [String]?
     /// The keys the other Mac asked for, sealed for it (`KeyShare.seal`). Never saved anywhere.
     var keys: Data?
+    /// `SyncDigest` of the sender's records: in a sync request as it sent them, in an answer
+    /// (sync or watch) as they stand after it. Nil from a build that cannot be watched.
+    var digest: String?
+    /// In a watch request only: the receiver's digest as the sender last knew it. The receiver
+    /// answers once its records no longer match it.
+    var watching: String?
 }
 
 /// What a Mac can do for another one, told in each sync so the other knows before it asks.
@@ -31,7 +37,38 @@ enum PeerFeature {
     /// Reads `wantsKeys` and `keys`. A Mac gives keys only when asked, so an older build simply
     /// never gets any; this only lets the settings say why.
     static let keys = "keys"
-    static let mine = [attach, keys]
+    /// Answers `PeerRoute.watch`: holds the request until its records change, so the other Mac
+    /// hears of a change at once instead of at its next round (`PeerWatch.swift`).
+    static let watch = "watch"
+    static let mine = [attach, keys, watch]
+}
+
+/// What a request asks for. The path is part of the signature, so a signed sync cannot be
+/// replayed as a watch, nor the other way round.
+enum PeerRoute: String, CaseIterable, Sendable {
+    /// One round trip with the records (`AppStore.answer`).
+    case sync = "/sync"
+    /// No records: answered when the receiver's records change, or after `PeerWatch.hold`.
+    case watch = "/watch"
+
+    var path: String { rawValue }
+}
+
+/// A short fingerprint of a Mac's synced records, so another Mac can tell "something changed
+/// there" without the records themselves. Independent of the dictionary's order.
+enum SyncDigest {
+    static func of(_ records: [String: Data]) -> String {
+        var hash = SHA256()
+        for key in records.keys.sorted() {
+            let value = records[key] ?? Data()
+            // Lengths first keep "ab"+"c" apart from "a"+"bc".
+            withUnsafeBytes(of: UInt64(key.utf8.count).bigEndian) { hash.update(bufferPointer: $0) }
+            withUnsafeBytes(of: UInt64(value.count).bigEndian) { hash.update(bufferPointer: $0) }
+            hash.update(data: Data(key.utf8))
+            hash.update(data: value)
+        }
+        return hash.finalize().prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 /// Every request and answer is signed with the pairing secret both Macs hold. Being on the
