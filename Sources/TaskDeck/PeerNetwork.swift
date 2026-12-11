@@ -2,10 +2,9 @@ import Foundation
 import Network
 
 /// A small HTTP/1.1 exchange over the Network framework: one request, one answer, then the
-/// connection closes. Plain HTTP inside the tailnet, which encrypts it; the Network framework is
+/// connection closes. A watch (`PeerRoute.watch`) is the same exchange with the answer held back. Plain HTTP inside the tailnet, which encrypts it; the Network framework is
 /// used rather than URLSession because App Transport Security refuses plain HTTP to a tailnet name.
 enum PeerHTTP {
-    static let path = "/sync"
     /// Far above a real data file, so a broken or hostile peer cannot fill the memory.
     static let maxBody = 32 * 1024 * 1024
     static let timeout: TimeInterval = 30
@@ -73,7 +72,7 @@ enum PeerHTTP {
 /// Plain BSD sockets: a Network framework listener on the Tailscale address saw connections
 /// arrive but never completed them, while a socket listener on the same address works.
 final class PeerServer: @unchecked Sendable {
-    typealias Handler = @Sendable (PeerMessage) async -> PeerMessage
+    typealias Handler = @Sendable (PeerMessage, PeerRoute) async -> PeerMessage
 
     let host: String
     let port: UInt16
@@ -180,13 +179,13 @@ final class PeerServer: @unchecked Sendable {
     }
 
     private func handle(_ request: PeerHTTP.Message, on client: Int32) async {
-        guard request.head.hasPrefix("POST \(PeerHTTP.path) ") else {
+        guard let route = PeerRoute.allCases.first(where: { request.head.hasPrefix("POST \($0.path) ") }) else {
             return write(client, status: "404 Not Found", message: nil, answering: nil)
         }
         guard let secret = secret(), let time = request.header(PeerAuth.timeHeader),
               let signature = request.header(PeerAuth.signatureHeader),
               let nonce = request.header(PeerAuth.nonceHeader), nonce.count >= 16,
-              PeerAuth.verify(secret: secret, method: "POST", path: PeerHTTP.path, time: time,
+              PeerAuth.verify(secret: secret, method: "POST", path: route.path, time: time,
                               body: request.body, signature: signature, nonce: nonce),
               seen.firstTime(signature) else {
             // No detail: a stranger learns nothing from the refusal.
@@ -195,18 +194,19 @@ final class PeerServer: @unchecked Sendable {
         guard let message = try? AppStore.Snapshot.recordDecoder.decode(PeerMessage.self, from: request.body) else {
             return write(client, status: "400 Bad Request", message: nil, answering: nil)
         }
-        let answer = await handler(message)
-        write(client, status: "200 OK", message: answer, answering: signature)
+        let answer = await handler(message, route)
+        write(client, status: "200 OK", message: answer, answering: signature, route: route)
     }
 
-    private func write(_ client: Int32, status: String, message: PeerMessage?, answering request: String?) {
+    private func write(_ client: Int32, status: String, message: PeerMessage?, answering request: String?,
+                       route: PeerRoute = .sync) {
         defer { close(client) }
         let body = message.flatMap { try? AppStore.Snapshot.recordEncoder.encode($0) } ?? Data()
         var headers = ["Content-Type": "application/json"]
         if let request, let secret = secret() {
             let time = String(Int(Date().timeIntervalSince1970))
             headers[PeerAuth.timeHeader] = time
-            headers[PeerAuth.signatureHeader] = PeerAuth.signature(secret: secret, method: "200", path: PeerHTTP.path,
+            headers[PeerAuth.signatureHeader] = PeerAuth.signature(secret: secret, method: "200", path: route.path,
                                                                    time: time, body: body, answering: request)
         }
         let data = PeerHTTP.encode(head: "HTTP/1.1 \(status)", headers: headers, body: body)
@@ -249,8 +249,10 @@ enum PeerClient {
     }
 
     /// Sends `message` and returns the other Mac's answer, after checking that the answer is
-    /// signed with the same secret and answers this very request.
-    static func send(_ message: PeerMessage, to peer: String, secret: String) async throws -> PeerMessage {
+    /// signed with the same secret and answers this very request. A watch waits longer than
+    /// `PeerHTTP.timeout`, since the other Mac holds its answer back on purpose.
+    static func send(_ message: PeerMessage, to peer: String, secret: String, route: PeerRoute = .sync,
+                     timeout: TimeInterval = PeerHTTP.timeout) async throws -> PeerMessage {
         let (host, port) = endpoint(peer)
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw ToolFailure.failed("“\(peer)” is not a name or address.")
@@ -258,13 +260,13 @@ enum PeerClient {
         let body = try AppStore.Snapshot.recordEncoder.encode(message)
         let time = String(Int(Date().timeIntervalSince1970))
         let nonce = UUID().uuidString
-        let signature = PeerAuth.signature(secret: secret, method: "POST", path: PeerHTTP.path, time: time, body: body, nonce: nonce)
-        let request = PeerHTTP.encode(head: "POST \(PeerHTTP.path) HTTP/1.1",
+        let signature = PeerAuth.signature(secret: secret, method: "POST", path: route.path, time: time, body: body, nonce: nonce)
+        let request = PeerHTTP.encode(head: "POST \(route.path) HTTP/1.1",
                                       headers: ["Host": host, "Content-Type": "application/json",
                                                 PeerAuth.timeHeader: time, PeerAuth.signatureHeader: signature,
                                                 PeerAuth.nonceHeader: nonce],
                                       body: body)
-        let answer = try await exchange(request, host: host, port: nwPort)
+        let answer = try await exchange(request, host: host, port: nwPort, timeout: timeout)
 
         let status = answer.head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
         switch status {
@@ -273,7 +275,7 @@ enum PeerClient {
         default: throw ToolFailure.failed("\(host) answered “\(answer.head)”.")
         }
         guard let answerTime = answer.header(PeerAuth.timeHeader), let answerSignature = answer.header(PeerAuth.signatureHeader),
-              PeerAuth.verify(secret: secret, method: "200", path: PeerHTTP.path, time: answerTime, body: answer.body,
+              PeerAuth.verify(secret: secret, method: "200", path: route.path, time: answerTime, body: answer.body,
                               signature: answerSignature, answering: signature) else {
             throw ToolFailure.failed("The answer from \(host) was not signed with the pairing secret.")
         }
@@ -282,7 +284,8 @@ enum PeerClient {
         return reply
     }
 
-    private static func exchange(_ request: Data, host: String, port: NWEndpoint.Port) async throws -> PeerHTTP.Message {
+    private static func exchange(_ request: Data, host: String, port: NWEndpoint.Port,
+                                 timeout: TimeInterval) async throws -> PeerHTTP.Message {
         let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
         let queue = DispatchQueue(label: "local.taskdeck.peer-client")
         return try await withCheckedThrowingContinuation { continuation in
@@ -313,7 +316,7 @@ enum PeerClient {
                 }
             }
             connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + PeerHTTP.timeout) {
+            queue.asyncAfter(deadline: .now() + timeout) {
                 finish(.failure(PeerUnreachable(message: "\(host) did not answer in time.")))
             }
         }
