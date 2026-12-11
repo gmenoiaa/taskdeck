@@ -9,6 +9,17 @@ final class OperatorTests: XCTestCase {
         OperatorTaskSignal(ref: ref, column: column, sessions: sessions, pullRequests: prs)
     }
 
+    func testNewTicketCommentsAfterAMergeAreNews() {
+        var before = signal()
+        before.comments = 2
+        var after = before
+        after.comments = 3
+        XCTAssertEqual(kinds(before, after), [.ticketComment])
+        // Before any merge the count is not followed, and the first count is no news.
+        before.comments = nil
+        XCTAssertEqual(kinds(before, after), [])
+    }
+
     private func kinds(_ old: OperatorTaskSignal?, _ new: OperatorTaskSignal) -> [OperatorEvent.Kind] {
         OperatorEvents.changes(from: old.map { [ref.id: $0] } ?? [:], to: [ref.id: new], columnName: { $0 }).map(\.0)
     }

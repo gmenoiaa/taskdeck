@@ -18,7 +18,10 @@ enum SyncSchema {
     //    (`NotificationSettings.autoAskChecks`, `autoAskConflict`, `autoAskFeedback`,
     //    `autoAskApproved`, `autoAskMerged`), in the user's own words (`askMessages`).
     // 8: a space says whether an operator session may see it (`Project.operatorLevel`).
-    static let current = 8
+    // 9: a space says how to know a merge reached production and how to check it there
+    //    (`Project.deployRule`, `deployWorkflows`, `verifyInstructions`, `verifierRunsCommands`), with
+    //    workflows and notes per repository (`Project.repositories`).
+    static let current = 9
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

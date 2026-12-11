@@ -32,6 +32,9 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try BoardCommand.parse(["queue", "#3", "--repo", "web"]).get(), BoardRequest(verb: .queue, task: "#3", repo: "web"))
         XCTAssertEqual(try BoardCommand.parse(["ask", "#3", "Checks", "--pr", "#12"]).get(), BoardRequest(verb: .ask, task: "#3", pr: 12, kind: "checks"))
         XCTAssertEqual(try BoardCommand.parse(["pr", "#3"]).get(), BoardRequest(verb: .pr, task: "#3"))
+        XCTAssertEqual(try BoardCommand.parse(["verify", "#3", "--pr", "9"]).get(), BoardRequest(verb: .verify, task: "#3", pr: 9))
+        XCTAssertEqual(try BoardCommand.parse(["verified", "#3", "Failed", "500", "on", "save"]).get(),
+                       BoardRequest(verb: .verified, task: "#3", text: "500 on save", verdict: "failed"))
         XCTAssertEqual(try BoardCommand.parse(["mergeable", "#3", "All", "green"]).get(), BoardRequest(verb: .mergeable, task: "#3", text: "All green"))
         XCTAssertEqual(try BoardCommand.parse(["escalate", "Needs", "a", "decision", "--task", "#3"]).get(),
                        BoardRequest(verb: .escalate, task: "#3", text: "Needs a decision"))
@@ -67,6 +70,9 @@ final class BoardTests: XCTestCase {
         XCTAssertThrowsError(try BoardCommand.parse(["queue", "#1", "#2"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["mergeable", "#1"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["escalate"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["verified", "#1", "great", "it works"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["verified", "#1", "passed"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["verify", "#1", "now"]).get())
         // Help is not an error: no message, and the command exits 0.
         XCTAssertEqual(BoardCommand.parse(["--help"]), .failure(BoardCommand.Problem("")))
     }
@@ -131,13 +137,15 @@ final class BoardTests: XCTestCase {
             readiness: BoardReadiness(verdict: .blocked, reason: "Waits on #2", blockedBy: "#2", at: Date(), stale: false),
             scout: BoardScout(question: "Does it exist?", state: "done", startedAt: Date(), finishedAt: Date(), answer: "Yes"),
             readyToMerge: "#4: green",
+            production: BoardProduction(pullRequest: 4, mergedAt: Date(), state: "passed", deployedAt: Date(), via: "deploy",
+                                        verdict: .passed, reason: "Works", answer: "Saw it"),
             sessions: [session],
             pullRequests: [BoardPullRequest(pr)])
         let object = try JSONSerialization.jsonObject(with: BoardCoding.encoder.encode(board)) as! [String: Any]
         XCTAssertEqual(Set(object.keys), [
             "id", "ref", "title", "url", "space", "spaceId", "column", "columnName", "role", "trackerStatus",
             "trackerType", "assignee", "due", "description", "queueNote", "runOn", "suggested", "readiness", "scout",
-            "readyToMerge", "sessions", "pullRequests",
+            "readyToMerge", "production", "sessions", "pullRequests",
         ])
         XCTAssertEqual(Set((object["readiness"] as! [String: Any]).keys), ["verdict", "reason", "blockedBy", "at", "stale"])
         XCTAssertEqual(Set((object["scout"] as! [String: Any]).keys), ["question", "state", "startedAt", "finishedAt", "answer"])

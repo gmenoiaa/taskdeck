@@ -162,6 +162,16 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   only when `OperatorActions.mergeBlockers` is empty, and `board escalate` sends a notice of kind
   `operator`, which no channel takes unless the user picks it. The operator never merges, never
   runs `gh pr ready`, never writes to a tracker and never answers a session's question.
+- After a merge (`OperatorProduction.swift`), a space with `Project.deployRule` has its merged pull
+  requests followed to production on the Mac running the operator (`OperatorState.deploys`, never
+  synced): at merge, once every workflow in `deployWorkflows` succeeded on a commit containing the
+  merge (`gh run list` and the compare API, read only), or when the user presses Mark Deployed.
+  That is the `deployed` news; `board verify` then starts a verifier, which is an `OperatorScout`
+  with `pullRequest` set (same limit, same cleanup, `verify-…` worktree) and the user's
+  `verifyInstructions`, read-only unless `verifierRunsCommands` at `OperatorLevel.work`.
+  `board verified` records the verdict on the card, and `failed` sends an `operator` notice. The
+  tickets of followed merges are read again every half hour, so new comments come as
+  `ticketComment`.
 - "Keep this Mac awake" (`KeepAwake.swift`) is per Mac, in `UserDefaults`: an idle-sleep assertion
   held whenever the app is open, or only while a ticked rule holds (a session of this Mac working
   or monitoring, a task waiting in the agents' column for this Mac). `applyKeepAwake` runs every

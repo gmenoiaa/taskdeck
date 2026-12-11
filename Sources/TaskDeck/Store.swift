@@ -254,6 +254,9 @@ final class AppStore {
     /// News on the board for `board wait` (`OperatorEvents.swift`).
     @ObservationIgnored let operatorEvents = OperatorEventLog()
     @ObservationIgnored var readinessCheckedAt = Date.distantPast
+    @ObservationIgnored var deployCheckedAt = Date.distantPast
+    @ObservationIgnored var deployChecking = false
+    @ObservationIgnored var ticketsCheckedAt: [UUID: Date] = [:]
     /// Scouts whose answer is being read, so a second look does not read it twice.
     @ObservationIgnored var scoutsFinishing: Set<UUID> = []
     var scoutStarting: Set<UUID> = []
