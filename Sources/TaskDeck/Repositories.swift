@@ -15,7 +15,7 @@ struct Repository: Codable, Hashable, Identifiable {
     var baseBranch: String?
     /// The GitHub Actions workflows that deploy it to production, comma separated.
     var deployWorkflows: String?
-    /// How to check its changes in production, added to the space's instructions.
+    /// How to check its changes in production, after the space's shared rules (`Project.verifyInstructions`).
     var verifyNotes: String?
 
     var id: String { Self.key(slug) }
@@ -124,6 +124,25 @@ enum Repositories {
             out[p].repositoryKeys = keys.isEmpty ? nil : keys
         }
         return (out, records.sorted { $0.id < $1.id })
+    }
+}
+
+extension Repositories {
+    /// The space's verification text written before repositories had their own: it moves to the
+    /// space's one repository with deploy workflows, the only one it can have been about. With
+    /// several, or a repository that already has its own, it stays as the space's shared part.
+    static func moveVerifyText(projects: [Project], records: [Repository]) -> (projects: [Project], records: [Repository]) {
+        var projects = projects
+        var records = records
+        for p in projects.indices {
+            guard let text = projects[p].verifyText else { continue }
+            let keys = Set(projects[p].repositoryKeys ?? [])
+            let deploying = records.indices.filter { keys.contains(records[$0].id) && !records[$0].workflowNames.isEmpty }
+            guard deploying.count == 1, records[deploying[0]].notes == nil else { continue }
+            records[deploying[0]].verifyNotes = text
+            projects[p].verifyInstructions = nil
+        }
+        return (projects, records)
     }
 }
 
@@ -236,6 +255,19 @@ extension AppStore {
         UserDefaults.standard.set(true, forKey: key)
         guard converted != projects || records != repositories else { return }
         projects = converted
+        repositories = records
+        save()
+    }
+
+    /// Moves a space's verification text onto its deploying repository, once per Mac, after the
+    /// repositories are records.
+    func moveVerifyTextIfNeeded() {
+        let key = "verifyTextMoved"
+        guard UserDefaults.standard.bool(forKey: "repositoriesConverted"), !UserDefaults.standard.bool(forKey: key) else { return }
+        let (moved, records) = Repositories.moveVerifyText(projects: projects, records: repositories)
+        UserDefaults.standard.set(true, forKey: key)
+        guard moved != projects || records != repositories else { return }
+        projects = moved
         repositories = records
         save()
     }

@@ -1183,6 +1183,7 @@ final class AppStore {
             knownRepos = repos
             knownReposAt = Date()
             convertRepositoriesIfNeeded()
+            moveVerifyTextIfNeeded()
         }
         link(trees, spaces: spaces)
         await readTranscripts(trees)

@@ -21,7 +21,8 @@ enum SyncSchema {
     // 9: a space says how to know a merge reached production and how to check it there
     //    (`Project.deployRule`, `verifyInstructions`, `verifierRunsCommands`).
     // 10: repositories are records of their own ("repo:<owner/name>", `Repository`), and a space
-    //    lists the ones it works in (`Project.repositoryKeys`).
+    //    lists the ones it works in (`Project.repositoryKeys`). `Project.verifyInstructions` becomes
+    //    the part shared by the space's repositories; each has its own (`Repository.verifyNotes`).
     static let current = 10
 }
 

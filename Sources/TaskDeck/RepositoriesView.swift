@@ -149,9 +149,9 @@ private struct RepositoryDetail: View {
             }
             Section("Production") {
                 TextField("Deploy workflows", text: text(\.deployWorkflows), prompt: Text("deploy, deploy-us"))
-                TextField("Notes for checking it", text: text(\.verifyNotes), prompt: Text("Added to the space's instructions"), axis: .vertical)
-                    .lineLimit(2...6)
-                Text("GitHub Actions workflows, comma separated: a merge counts as in production once every one of them ran successfully on the branch it was merged into, on a commit with the merge (in spaces set to “In production after GitHub workflows”). A repository with none is not followed.")
+                LabeledTextEditor(label: "How to check a change in production", text: text(\.verifyNotes),
+                                  placeholder: "For example: where it runs, how to tell which version is deployed, which logs or dashboards to look at, which endpoints to call (GET only).")
+                Text("Deploy workflows are GitHub Actions workflows, comma separated: a merge counts as in production once every one of them ran successfully on the branch it was merged into, on a commit with the merge (in spaces set to “In production after GitHub workflows”). A repository with none is not followed. The verifier of one of its merges gets the space's shared instructions (Edit space, After merge), then this text, with the ticket and the pull request; never the task's notes. With neither, no verifier starts.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
@@ -241,6 +241,31 @@ private struct RepositoryDetail: View {
             local.path = url.path
             store.setLocal(local, for: repository)
             await store.refreshSessionStatuses(force: true)
+        }
+    }
+}
+
+/// A multi-line text field with a label above and a placeholder inside, which a bare
+/// `TextEditor` lacks: without them an empty one is easy to miss.
+struct LabeledTextEditor: View {
+    let label: String
+    @Binding var text: String
+    let placeholder: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $text)
+                    .font(.callout)
+                    .frame(minHeight: 70)
+                if text.isEmpty {
+                    Text(placeholder)
+                        .font(.callout).foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .allowsHitTesting(false)
+                }
+            }
         }
     }
 }

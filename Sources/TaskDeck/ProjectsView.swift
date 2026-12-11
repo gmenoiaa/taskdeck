@@ -206,26 +206,15 @@ struct ProjectEditor: View {
                                 ForEach(DeployRule.allCases) { Text($0.label).tag($0) }
                             }
                             if project.deploy != .off {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("How to check a change in production")
-                                    ZStack(alignment: .topLeading) {
-                                        TextEditor(text: Binding(get: { project.verifyInstructions ?? "" },
-                                                                 set: { project.verifyInstructions = $0.isEmpty ? nil : $0 }))
-                                            .font(.callout)
-                                            .frame(minHeight: 70)
-                                        if (project.verifyInstructions ?? "").isEmpty {
-                                            Text("For example: which logs or dashboards to look at, which endpoints to call (GET only), how to tell which version is deployed.")
-                                                .font(.callout).foregroundStyle(.tertiary)
-                                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                                .allowsHitTesting(false)
-                                        }
-                                    }
-                                }
+                                LabeledTextEditor(label: "For every repository in this space",
+                                                  text: Binding(get: { project.verifyInstructions ?? "" },
+                                                                set: { project.verifyInstructions = $0.isEmpty ? nil : $0 }),
+                                                  placeholder: "Rules for every verifier here, for example: read only, GET requests only, use the logs skill for errors.")
                                 Toggle("Let the verifier run commands", isOn: Binding(get: { project.verifierRunsCommands ?? false },
                                                                                       set: { project.verifierRunsCommands = $0 ? true : nil }))
                                     .disabled(project.operatorAccess != .work)
                             }
-                            Text("When a merged pull request of this space counts as in production: once merged, once every deploy workflow of its repository ran successfully on the branch it was merged into, on a commit with the merge, or when you press Mark Deployed on the card. Each repository's workflows and notes are set in the Repositories window (Window, Repositories); a repository with no workflows is not followed. Its notes are added to the instructions below for its merges. Then the operator can start a verifier session that checks it in production, following the instructions above (how to tell what is deployed, which logs, endpoints or dashboards to look at). The verifier gets the ticket, the pull request and these instructions, never the task's notes. It runs read-only, like a scout, unless you let it run commands, which needs “Run work” and uses the agent queue's permission setting: then it is a full session on your account, told only to read. A failed check sends you an Operator notification.")
+                            Text("When a merged pull request of this space counts as in production: once merged, once every deploy workflow of its repository ran successfully on the branch it was merged into, on a commit with the merge, or when you press Mark Deployed on the card. Each repository's workflows and its own “How to check a change in production” are set in the Repositories window (Window, Repositories); a repository with no workflows is not followed. Then the operator can start a verifier session that checks it in production: it gets the ticket, the pull request, the text above (shared by every repository here) and the repository's own, never the task's notes. With neither text, no verifier starts. It runs read-only, like a scout, unless you let it run commands, which needs “Run work” and uses the agent queue's permission setting: then it is a full session on your account, told only to read. A failed check sends you an Operator notification.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }

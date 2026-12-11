@@ -35,7 +35,7 @@ struct SpaceRepository: Codable, Hashable {
 extension Project {
     var deploy: DeployRule { DeployRule(rawValue: deployRule ?? "") ?? .off }
 
-    /// The space's own instructions for checking production.
+    /// The space's instructions shared by all its repositories; each repository has its own (`Repository.verifyNotes`).
     var verifyText: String? { Repository.text(verifyInstructions) }
 
     /// A verifier may run commands only where the space lets the operator run work.
@@ -73,6 +73,17 @@ struct OperatorVerification: Codable, Equatable {
 }
 
 enum OperatorProduction {
+    /// What a verifier is told to check: the space's rules for all its repositories first, then
+    /// the repository's own text; nil when there is neither, and no verifier starts.
+    static func instructions(shared: String?, own: String?, slug: String) -> String? {
+        switch (shared, own) {
+        case (nil, nil): return nil
+        case (let shared?, nil): return shared
+        case (nil, let own?): return own
+        case (let shared?, let own?): return shared + "\n\nFor \(slug):\n" + own
+        }
+    }
+
     /// Pull requests merged longer ago than this are not followed when first seen.
     static let newerThan: TimeInterval = 2 * 86400
     /// How long the workflows are watched for a merge.
@@ -171,10 +182,9 @@ extension AppStore {
     /// The workflows that deploy a repository.
     func workflowNames(for slug: String) -> [String] { repository(slug)?.workflowNames ?? [] }
 
-    /// The verification instructions for a repository: the space's, with the repository's notes.
+    /// The verification instructions for a repository: the space's shared rules, then the repository's own.
     func verifyText(_ project: Project, for slug: String) -> String? {
-        let parts = [project.verifyText, repository(slug)?.notes.map { "For \(slug): \($0)" }].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+        OperatorProduction.instructions(shared: project.verifyText, own: repository(slug)?.notes, slug: slug)
     }
 
     /// The merge the card stands for: the one something last happened to (a verdict, a verifier,

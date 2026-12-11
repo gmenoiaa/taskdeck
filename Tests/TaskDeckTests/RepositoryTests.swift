@@ -89,4 +89,30 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(Repository(slug: "Acme/API").id, "acme/api")
         XCTAssertEqual(Repository(slug: "acme/api").displayName, "api")
     }
+
+    func testTheSpaceTextMovesToItsOneDeployingRepository() {
+        var one = Project(name: "One")
+        one.repositoryKeys = ["acme/api", "acme/docs"]
+        one.verifyInstructions = "Call /health in both regions."
+        var two = Project(name: "Two")
+        two.repositoryKeys = ["acme/a", "acme/b"]
+        two.verifyInstructions = "Read only."
+        let records = [Repository(slug: "acme/api", deployWorkflows: "deploy"), Repository(slug: "acme/docs"),
+                       Repository(slug: "acme/a", deployWorkflows: "x"), Repository(slug: "acme/b", deployWorkflows: "y")]
+        let (projects, moved) = Repositories.moveVerifyText(projects: [one, two], records: records)
+        XCTAssertNil(projects[0].verifyInstructions)
+        XCTAssertEqual(moved[0].verifyNotes, "Call /health in both regions.")
+        XCTAssertNil(moved[1].verifyNotes)
+        // Two deploying repositories: the text cannot be told apart, so it stays shared.
+        XCTAssertEqual(projects[1].verifyInstructions, "Read only.")
+        XCTAssertNil(moved[2].verifyNotes)
+    }
+
+    func testAVerifierGetsTheSharedRulesThenTheRepositorysOwn() {
+        XCTAssertNil(OperatorProduction.instructions(shared: nil, own: nil, slug: "acme/api"))
+        XCTAssertEqual(OperatorProduction.instructions(shared: "Read only.", own: nil, slug: "acme/api"), "Read only.")
+        XCTAssertEqual(OperatorProduction.instructions(shared: nil, own: "Call /health.", slug: "acme/api"), "Call /health.")
+        XCTAssertEqual(OperatorProduction.instructions(shared: "Read only.", own: "Call /health.", slug: "acme/api"),
+                       "Read only.\n\nFor acme/api:\nCall /health.")
+    }
 }

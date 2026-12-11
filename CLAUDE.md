@@ -168,7 +168,9 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   merge (`gh run list` and the compare API, read only), or when the user presses Mark Deployed.
   That is the `deployed` news; `board verify` then starts a verifier, which is an `OperatorScout`
   with `pullRequest` set (same limit, same cleanup, `verify-…` worktree) and the user's
-  `verifyInstructions`, read-only unless `verifierRunsCommands` at `OperatorLevel.work`.
+  instructions: the space's `verifyInstructions` (shared by its repositories), then the repository's own
+  `Repository.verifyNotes`, with no verifier when both are empty. It is read-only unless
+  `verifierRunsCommands` at `OperatorLevel.work`.
   `board verified` records the verdict on the card, and `failed` sends an `operator` notice. The
   tickets of followed merges are read again every half hour, so new comments come as
   `ticketComment`.
