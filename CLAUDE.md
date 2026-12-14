@@ -178,7 +178,8 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
 - The operator's notices (escalate, ready to merge, answered a session, failed in production)
   carry buttons (`Notifier.OperatorButtons`, `AppStore.answerOperatorNotice`): open the task,
   the pull request, the session or the operator, stop it answering in that space, and Reply to
-  Operator. A reply is not typed into the operator's session: it becomes `userSays` news for
+  Operator. A notice about a task names the task's session on this Mac (`noticeSession`: the one
+  waiting on the user, else working, else the newest), so it opens that session too. A reply is not typed into the operator's session: it becomes `userSays` news for
   `board wait` (`tellOperator`), so it reaches the operator in any runner, busy or not, and is
   written in the log. A button never merges or does what only the operator's verbs may do.
   `escalate`, `mergeable` and `verified failed` take up to three `--option` answers

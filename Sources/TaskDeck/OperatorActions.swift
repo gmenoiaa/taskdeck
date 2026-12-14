@@ -274,8 +274,9 @@ extension AppStore {
         case .openLink:
             if let link = notice.link { openNoticeLink(link, space: notice.space) }
         case .openSession:
-            guard let worktree = notice.session,
-                  let session = tasks.lazy.flatMap(sessions(of:)).first(where: { $0.worktreeId == worktree }) else { return }
+            // A notice kept from before notices named a session opens the task's own.
+            let named = notice.session.flatMap { worktree in tasks.lazy.flatMap(sessions(of:)).first { $0.worktreeId == worktree } }
+            guard let session = named ?? noticeSession(of: notice.task) else { return }
             Task { await Runners.reveal(session) }
         case .stopAnswering:
             guard let id = notice.space, let p = projects.firstIndex(where: { $0.id == id }),
@@ -300,6 +301,8 @@ extension AppStore {
     /// read and answered in the app when the banner was missed.
     func sendOperatorNotice(_ kind: Notifier.OperatorNotice, title: String, subtitle: String?, body: String,
                             task: UUID?, space: UUID?, link: URL? = nil, session: String? = nil, choices: [String] = []) {
+        // News about a task is mostly about its session: the notice opens it too.
+        let session = session ?? noticeSession(of: task)?.worktreeId
         let record = OperatorNoticeRecord(kind: kind.rawValue, title: title, subtitle: subtitle, body: body, task: task,
                                           space: space, link: link, session: session, choices: choices.isEmpty ? nil : choices)
         setOperatorState { state in
@@ -307,6 +310,16 @@ extension AppStore {
         }
         Notifier.send(kind: .operator, title: title, subtitle: subtitle, body: body, session: session, link: link,
                       operatorNotice: kind, task: task, space: space, choices: choices, operatorRecord: record.id)
+    }
+
+    /// The session of this Mac a notice about a task opens: the one waiting on the user, else
+    /// the one working, else the newest.
+    func noticeSession(of task: UUID?) -> AgentSession? {
+        guard let task = task.flatMap({ self.task($0) }) else { return nil }
+        let local = sessions(of: task).filter { !$0.isRemote && $0.worktreeId != nil }
+        func kind(_ session: AgentSession) -> SessionStatus.Kind? { status(of: session)?.kind }
+        return local.last { kind($0) == .yourTurn } ?? local.last { kind($0).map { $0 == .working || $0 == .monitoring } == true }
+            ?? local.last
     }
 
     /// Marks a kept notice answered, or put away with no answer.
