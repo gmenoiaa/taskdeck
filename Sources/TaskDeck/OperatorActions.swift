@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// A pull request the operator says is ready to merge. It shows on the card while GitHub's last
 /// word still agrees and no new commit came: the user merges, never the operator.
@@ -19,6 +19,14 @@ struct OperatorEscalation: Codable, Equatable {
 
 /// Limits on what the operator does by itself. Per Mac, in `UserDefaults`.
 enum OperatorActions {
+    /// How many answers the operator gives one session within `replyWindow`: past this, a session
+    /// that keeps stopping needs the user, not more answers.
+    static let replyLimit = 3
+    static let replyWindow: TimeInterval = 2 * 3600
+    /// An answer longer than this is a plan, not a reply, and is the user's to give.
+    static let replyLength = 1500
+    /// The most of the user's answer to a notice passed on (`tellOperator`).
+    static let userWords = 2000
     static let queueBudgetKey = "operatorQueueBudget"
     static let defaultQueueBudget = 3
     static let maxQueueBudget = 10
@@ -188,7 +196,7 @@ extension AppStore {
         }
         let text = kind.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[kind.rawValue])
         do {
-            try await runner.send(text, to: session)
+            try await deliver(text, to: session, runner: runner)
         } catch {
             return .failure("The message could not be sent: \(error.localizedDescription)")
         }
@@ -196,6 +204,147 @@ extension AppStore {
         let entry = logOperator(.board, "Asked session \(session.name) about #\(pr.number) (\(kind.rawValue)): \(text)", task: task.id)
         await refreshSessionStatuses(force: true)
         return BoardReply(ok: true, task: boardTask(task, detailed: false), logged: entry)
+    }
+
+    /// `board reply`: answers one of the task's sessions in the operator's own words, only where
+    /// the space allows it, only a session of this Mac whose turn is over and that waits for typed
+    /// text (never a permission or a list of choices, which are the user's), a few times per
+    /// session, and never more than `replyLength` characters. The user is told each time.
+    func operatorReply(_ task: TaskItem, session wanted: String?, text: String) async -> BoardReply {
+        guard let project = project(task.projectId), project.operatorMayAnswer else {
+            return .failure("Answering sessions needs “Suggest, move cards and run work” and “Let the operator answer sessions” in this space (Edit space, Operator). Escalate instead.")
+        }
+        let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !answer.isEmpty else { return .failure("Give the answer.") }
+        guard answer.count <= OperatorActions.replyLength else {
+            return .failure("Keep the answer under \(OperatorActions.replyLength) characters; a longer one is a decision for the user. Escalate instead.")
+        }
+        await refreshSessionStatuses(force: true)
+        let own = sessions(of: task).filter { !$0.isRemote && Runners.of($0)?.capabilities.contains(.message) == true }
+        let waiting = own.filter { session in status(of: session).map { canReply(to: session, status: $0) } ?? false }
+        let session: AgentSession
+        if let wanted = wanted?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty {
+            guard let named = own.first(where: { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }) else {
+                return .failure("No session “\(wanted)” of this task on this Mac takes messages. It has: \(own.map(\.name).joined(separator: ", ")).")
+            }
+            guard waiting.contains(named) else {
+                return .failure("\(named.name) is not waiting for a typed answer: it is working, or stopped on a permission or a list of choices, which are the user's. Escalate if it needs them.")
+            }
+            session = named
+        } else {
+            guard let only = waiting.first else {
+                return .failure(own.isEmpty
+                    ? "No session of this task on this Mac takes messages (Orca and Claude Code do; not another Mac's). Escalate instead."
+                    : "No session of this task waits for a typed answer: they are working, or stopped on a permission or a list of choices, which are the user's. Escalate if they need them.")
+            }
+            guard waiting.count == 1 else {
+                return .failure("Several sessions of this task wait: \(waiting.map(\.name).joined(separator: ", ")). Name one with --session.")
+            }
+            session = only
+        }
+        let now = Date()
+        let earlier = (operatorReplied[session.id] ?? []).filter { now.timeIntervalSince($0) < OperatorActions.replyWindow }
+        guard earlier.count < OperatorActions.replyLimit else {
+            return .failure("\(session.name) was answered \(OperatorActions.replyLimit) times in the last two hours; escalate to the user instead.")
+        }
+        guard let runner = Runners.of(session) else { return .failure("\(session.name)'s runner is not on this Mac.") }
+        do {
+            try await deliver(answer, to: session, runner: runner)
+        } catch {
+            return .failure("The answer could not be sent: \(error.localizedDescription) Escalate instead.")
+        }
+        operatorReplied[session.id] = earlier + [now]
+        let entry = logOperator(.board, "Answered session \(session.name): \(answer)", task: task.id)
+        sendOperatorNotice(.answered, title: "Operator answered \(session.name)", subtitle: Self.label(task),
+                           body: answer, task: task.id, space: task.projectId, session: session.worktreeId)
+        await refreshSessionStatuses(force: true)
+        return BoardReply(ok: true, task: boardTask(task, detailed: false), logged: entry)
+    }
+
+    /// A button on one of the operator's notices. Each does what the user could do in the app.
+    func answerOperatorNotice(_ action: Notifier.OperatorAction, _ notice: Notifier.OperatorButtons, text: String?) {
+        switch action {
+        case .reply:
+            let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if tellOperator(words, about: notice.task) { settleOperatorNotice(notice.record, answer: words) }
+        case .openTask:
+            if let id = notice.task, task(id) != nil { openTask = id }
+        case .openOperator:
+            Task { await openOperator() }
+        case .openLink:
+            if let link = notice.link { openNoticeLink(link, space: notice.space) }
+        case .openSession:
+            guard let worktree = notice.session,
+                  let session = tasks.lazy.flatMap(sessions(of:)).first(where: { $0.worktreeId == worktree }) else { return }
+            Task { await Runners.reveal(session) }
+        case .stopAnswering:
+            guard let id = notice.space, let p = projects.firstIndex(where: { $0.id == id }),
+                  projects[p].operatorAnswersSessions == true else { return }
+            projects[p].operatorAnswersSessions = nil
+            save()
+            _ = logOperator(.board, "You stopped the operator answering sessions in \(projects[p].name).", task: notice.task)
+        }
+    }
+
+    /// Opens a notice's link in the browser and profile of the space it belongs to: the one the
+    /// notice names, else the space of the task whose ticket or pull request it points into, else
+    /// the space whose tracker it is on. The default browser only when none is found.
+    func openNoticeLink(_ link: URL, space id: UUID?) {
+        let space = id.flatMap { project($0) }
+            ?? NoticeLinks.task(for: link, among: tasks).flatMap { project($0.projectId) }
+            ?? LinkResolver.space(of: link.absoluteString, among: projects, preferring: nil)
+        Browser.open(link, space: space)
+    }
+
+    /// Sends one of the operator's notices and keeps it (`OperatorState.notices`), so it can be
+    /// read and answered in the app when the banner was missed.
+    func sendOperatorNotice(_ kind: Notifier.OperatorNotice, title: String, subtitle: String?, body: String,
+                            task: UUID?, space: UUID?, link: URL? = nil, session: String? = nil, choices: [String] = []) {
+        let record = OperatorNoticeRecord(kind: kind.rawValue, title: title, subtitle: subtitle, body: body, task: task,
+                                          space: space, link: link, session: session, choices: choices.isEmpty ? nil : choices)
+        setOperatorState { state in
+            state.notices = Array((state.notices + [record]).suffix(OperatorNoticeRecord.kept))
+        }
+        Notifier.send(kind: .operator, title: title, subtitle: subtitle, body: body, session: session, link: link,
+                      operatorNotice: kind, task: task, space: space, choices: choices, operatorRecord: record.id)
+    }
+
+    /// Marks a kept notice answered, or put away with no answer.
+    func settleOperatorNotice(_ id: UUID?, answer: String?) {
+        guard let id else { return }
+        setOperatorState { state in
+            guard let i = state.notices.firstIndex(where: { $0.id == id }) else { return }
+            if let answer {
+                state.notices[i].answer = answer
+                state.notices[i].answeredAt = Date()
+            } else {
+                state.notices[i].dismissed = true
+            }
+        }
+    }
+
+    /// An answer the operator offered, picked on its notification or in the app: told back like a typed reply.
+    func pickOperatorChoice(_ choice: String, question: String, _ notice: Notifier.OperatorButtons) {
+        guard tellOperator(OperatorChoices.picked(choice, question: String(question.prefix(300))), about: notice.task) else { return }
+        settleOperatorNotice(notice.record, answer: choice)
+    }
+
+    /// What the user typed in reply to a notice reaches the operator as news (`userSays`), the
+    /// same way everything else does: through `board wait`, whatever runner it is in and even
+    /// while it is busy, since the news waits for its next look.
+    @discardableResult
+    func tellOperator(_ text: String, about id: UUID?) -> Bool {
+        let words = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(OperatorActions.userWords))
+        guard !words.isEmpty else { return false }
+        let task = id.flatMap { self.task($0) }
+        guard operatorState.session != nil else {
+            Notifier.send(kind: .operator, title: "The operator is not running",
+                          body: "Your answer was not sent. Start the operator from the toolbar, then tell it in its session.")
+            return false
+        }
+        _ = logOperator(.board, "You told the operator\(task.map { " about “\(Self.label($0))”" } ?? ""): \(words)", task: task?.id)
+        operatorEvents.add(.userSays, task: task.map { BoardTaskRef(id: $0.id, ref: $0.displayRef, title: $0.title) }, detail: words)
+        return true
     }
 
     /// `board pr`: reads a pull request from GitHub, without changing anything.
@@ -215,7 +364,7 @@ extension AppStore {
 
     /// `board mergeable`: marks a pull request ready to merge, only when GitHub's last word agrees,
     /// and tells the user once per commit.
-    func operatorMergeable(_ task: TaskItem, number: Int?, reason: String) -> BoardReply {
+    func operatorMergeable(_ task: TaskItem, number: Int?, reason: String, choices: [String] = []) -> BoardReply {
         let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure("Say why, in a sentence or two.") }
         let pr: TaskPullRequest
@@ -233,16 +382,18 @@ extension AppStore {
             state.mergeable.removeAll { $0.pullRequest == pr.id }
             state.mergeable.append(mark)
         }
-        let entry = logOperator(.board, "Ready to merge: #\(pr.number) of “\(Self.label(task))”. \(mark.reason)", task: task.id)
+        let choices = (try? OperatorChoices.clean(choices).get()) ?? []
+        let entry = logOperator(.board, "Ready to merge: #\(pr.number) of “\(Self.label(task))”. \(mark.reason)\(OperatorChoices.logged(choices))", task: task.id)
         if already == nil {
-            Notifier.send(kind: .operator, title: "Ready to merge", subtitle: Self.label(task),
-                          body: "Pull request #\(pr.number): \(mark.reason)", link: pr.url)
+            sendOperatorNotice(.mergeable, title: "Ready to merge", subtitle: Self.label(task),
+                               body: "Pull request #\(pr.number): \(mark.reason)", task: task.id, space: task.projectId,
+                               link: pr.url, choices: choices)
         }
         return BoardReply(ok: true, task: boardTask(task, detailed: false), logged: entry)
     }
 
     /// `board escalate`: a banner saying the operator needs the user, held back when it would nag.
-    func operatorEscalate(_ task: TaskItem?, reason: String) -> BoardReply {
+    func operatorEscalate(_ task: TaskItem?, reason: String, choices: [String] = []) -> BoardReply {
         let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure("Say what the user should look at.") }
         if let held = OperatorActions.escalationHeld(task: task?.id, earlier: operatorState.escalations) {
@@ -252,9 +403,11 @@ extension AppStore {
             state.escalations = Array((state.escalations + [OperatorEscalation(task: task?.id)]).suffix(50))
         }
         let body = String(text.prefix(400))
-        let entry = logOperator(.board, "Needs you\(task.map { " on “\(Self.label($0))”" } ?? ""): \(body)", task: task?.id)
-        Notifier.send(kind: .operator, title: "The operator needs you", subtitle: task.map(Self.label), body: body,
-                      link: task.flatMap { $0.url.isEmpty ? nil : URL(string: $0.url) })
+        let choices = (try? OperatorChoices.clean(choices).get()) ?? []
+        let entry = logOperator(.board, "Needs you\(task.map { " on “\(Self.label($0))”" } ?? ""): \(body)\(OperatorChoices.logged(choices))", task: task?.id)
+        sendOperatorNotice(.escalate, title: "The operator needs you", subtitle: task.map(Self.label), body: body,
+                           task: task?.id, space: task?.projectId,
+                           link: task.flatMap { $0.url.isEmpty ? nil : URL(string: $0.url) }, choices: choices)
         return BoardReply(ok: true, task: task.map { boardTask($0, detailed: false) }, logged: entry)
     }
 
@@ -274,5 +427,62 @@ extension AppStore {
             return mergeableMark(task) == mark
         }
         if kept != operatorState.mergeable { setOperatorState { $0.mergeable = kept } }
+    }
+}
+
+/// Finds the task a notice's link belongs to.
+enum NoticeLinks {
+    /// The task whose ticket or one of whose pull requests the link points into: the same page,
+    /// or a part of it (a comment, the files tab). Live tasks first, then archived ones.
+    static func task(for link: URL, among tasks: [TaskItem]) -> TaskItem? {
+        let target = key(link.absoluteString)
+        guard !target.isEmpty else { return nil }
+        func owns(_ task: TaskItem) -> Bool {
+            let pages = [task.url] + task.pullRequestList.compactMap { $0.url?.absoluteString }
+            return pages.map(key).contains { page in
+                !page.isEmpty && (target == page || target.hasPrefix(page + "/"))
+            }
+        }
+        return tasks.first { !$0.archived && owns($0) } ?? tasks.first(where: owns)
+    }
+
+    /// Host and path, lowercased, without scheme, query, fragment or trailing slash.
+    static func key(_ text: String) -> String {
+        guard let parts = URLComponents(string: text.trimmingCharacters(in: .whitespaces)), let host = parts.host else { return "" }
+        var path = parts.path
+        while path.hasSuffix("/") { path.removeLast() }
+        return (host + path).lowercased()
+    }
+}
+
+/// Answers the operator offers the user on a notification, as buttons. A pick is only words sent
+/// back to the operator (`userSays`): it never does anything in the app by itself.
+enum OperatorChoices {
+    static let most = 3
+    /// What fits on a notification button.
+    static let length = 40
+
+    struct Problem: Error { var message: String }
+
+    static func clean(_ choices: [String]) -> Result<[String], Problem> {
+        let clean = choices.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard clean.count <= most else { return .failure(Problem(message: "At most \(most) options.")) }
+        guard clean.allSatisfy({ !$0.isEmpty && $0.count <= length && !$0.contains(where: \.isNewline) }) else {
+            return .failure(Problem(message: "Each option is one line of 1 to \(length) characters."))
+        }
+        guard Set(clean.map { $0.lowercased() }).count == clean.count else {
+            return .failure(Problem(message: "The options must differ."))
+        }
+        return .success(clean)
+    }
+
+    /// The line the operator log keeps, with the options offered.
+    static func logged(_ choices: [String]) -> String {
+        choices.isEmpty ? "" : " Options: " + choices.map { "“\($0)”" }.joined(separator: ", ") + "."
+    }
+
+    /// What reaches the operator when one is picked.
+    static func picked(_ choice: String, question: String) -> String {
+        "Picked “\(choice)” on your notification: \(question)"
     }
 }

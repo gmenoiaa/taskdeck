@@ -145,7 +145,7 @@ struct OrcaRunner: SessionRunner {
 
     /// Types `text` into the session's agent terminal and presses Enter. Only into a terminal Orca
     /// says an agent runs in: in a plain shell the same text would be run as a command.
-    func send(_ text: String, to session: AgentSession) async throws {
+    func send(_ text: String, to session: AgentSession) async throws -> String? {
         guard let selector = session.worktreeId.map({ "id:\($0)" }) ?? session.path.map({ "path:\($0)" }) else {
             throw ToolFailure.failed("The session has no worktree in Orca.")
         }
@@ -158,6 +158,7 @@ struct OrcaRunner: SessionRunner {
         // One line: a line break inside the text would send what is before it on its own.
         let line = text.replacingOccurrences(of: "\\s*\\n\\s*", with: " ", options: .regularExpression)
         _ = try await Self.run(["terminal", "send", "--terminal", handle, "--text", line, "--enter"])
+        return nil
     }
 
     // MARK: Status

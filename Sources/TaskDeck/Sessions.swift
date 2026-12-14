@@ -296,7 +296,9 @@ protocol SessionRunner: Sendable {
     /// Brings the session to the front, when `reveal` is a capability.
     func reveal(_ session: AgentSession) async
     /// Sends the agent of a session another message, as if typed there, when `message` is a capability.
-    func send(_ text: String, to session: AgentSession) async throws
+    /// Returns the session's new worktree id when it carries on under another one (Claude Code
+    /// resumes a background session as a new one), nil when it stays as it was.
+    func send(_ text: String, to session: AgentSession) async throws -> String?
     /// Stops the agent of a session where it is, when `stop` is a capability. The worktree stays.
     func stop(_ session: AgentSession) async throws
     /// Deletes a worktree's checkout. Without `force` one with uncommitted changes is refused.
@@ -313,7 +315,7 @@ extension SessionRunner {
         throw ToolFailure.failed("\(label) cannot stop a session from here.")
     }
 
-    func send(_ text: String, to session: AgentSession) async throws {
+    func send(_ text: String, to session: AgentSession) async throws -> String? {
         throw ToolFailure.failed("\(label) takes no message for a session that is already running.")
     }
 

@@ -7,7 +7,7 @@ struct ClaudeCodeRunner: SessionRunner {
     static let id = "claude-code"
     var id: String { Self.id }
     let label = "Claude Code"
-    let capabilities: RunnerCapabilities = [.reveal, .removeWorktree, .addRepository, .startsAlone, .accounts, .stop]
+    let capabilities: RunnerCapabilities = [.reveal, .removeWorktree, .addRepository, .startsAlone, .accounts, .stop, .message]
     let agents: [AgentKind] = [.claude]
     let unavailableHint = "The claude command was not found. Install Claude Code."
 
@@ -23,6 +23,10 @@ struct ClaudeCodeRunner: SessionRunner {
     private struct Saved: Codable {
         var repos: [String] = []
         var homes: [String] = []
+        /// Short ids of sessions that carried on under a new id after a message (`send`). Claude
+        /// Code still lists them, stopped, with the same name and folder, and they would show up
+        /// again as the task's.
+        var replaced: [String]?
     }
 
     private static var savedURL: URL {
@@ -36,10 +40,11 @@ struct ClaudeCodeRunner: SessionRunner {
         return (try? JSONDecoder().decode(Saved.self, from: data)) ?? Saved()
     }
 
-    private static func remember(repo path: String? = nil, home: String? = nil) {
+    private static func remember(repo path: String? = nil, home: String? = nil, replaced short: String? = nil) {
         var saved = load()
         if let path, !saved.repos.contains(path) { saved.repos.append(path) }
         if let home, !home.isEmpty, !saved.homes.contains(home) { saved.homes.append(home) }
+        if let short, !(saved.replaced ?? []).contains(short) { saved.replaced = (saved.replaced ?? []) + [short] }
         try? FileManager.default.createDirectory(at: savedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(saved) { try? data.write(to: savedURL, options: .atomic) }
     }
@@ -189,6 +194,68 @@ struct ClaudeCodeRunner: SessionRunner {
         }
     }
 
+    /// Claude Code has no way to type into a background session. A session that finished its
+    /// turn is stopped (`claude stop`, which keeps the conversation) and resumed in the background
+    /// with the message (`claude --bg --resume`), in its folder, with its name, its permission mode
+    /// (from its transcript) and its GitHub account. It carries on under a new id, which is
+    /// returned. Refused while it works or waits on a question or a permission: stopping it would
+    /// cut the work short, and those answers are the user's.
+    func send(_ text: String, to session: AgentSession) async throws -> String? {
+        guard let claude = ClaudeCode.executable else { throw ToolFailure.failed(unavailableHint) }
+        guard let id = session.worktreeId, let (short, home) = Self.parse(id) else {
+            throw ToolFailure.failed("Not a Claude Code session.")
+        }
+        let environment = try ClaudeCode.environment(home: home)
+        guard let row = await Self.row(short, claude: claude, environment: environment) else {
+            throw ToolFailure.failed("Claude Code no longer lists \(session.name).")
+        }
+        guard Self.takesMessage(row) else {
+            throw ToolFailure.failed("\(session.name) has not finished its turn, or waits on a question or a permission, so it was not sent anything.")
+        }
+        // Both end up in the command line: only what Claude Code itself prints is passed.
+        guard let sessionId = row["sessionId"] as? String, UUID(uuidString: sessionId) != nil,
+              let cwd = row["cwd"] as? String, FileManager.default.fileExists(atPath: cwd) else {
+            throw ToolFailure.failed("Claude Code did not say where \(session.name) runs.")
+        }
+        let account = (session.githubAccount ?? "").trimmingCharacters(in: .whitespaces)
+        let accountSettings = account.isEmpty ? nil : try await Self.githubSettings(account: account)
+        let homeFolder = home.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude").path : home
+        let mode = SessionTranscript.permissionMode(session: sessionId, worktree: cwd, home: homeFolder)
+
+        // A live session resumed as it is would become a second copy of the same conversation.
+        if row["pid"] != nil {
+            let stopped = try await Shell.run(claude, ["stop", short], environment: environment, timeout: 60)
+            guard stopped.status == 0 else {
+                throw ToolFailure.failed(Self.plain(String(data: stopped.out + stopped.err, encoding: .utf8) ?? "", stopped))
+            }
+        }
+        var args = ["--bg", "--resume", sessionId, "--name", (row["name"] as? String) ?? session.name]
+        if let mode { args += ["--permission-mode", mode] }
+        if let accountSettings { args += ["--settings", accountSettings] }
+        args.append(text)
+        let reply = try await Shell.run(claude, args, environment: environment, directory: URL(fileURLWithPath: cwd), timeout: 60)
+        let output = String(data: reply.out + reply.err, encoding: .utf8) ?? ""
+        guard reply.status == 0, let next = output.firstMatch(of: #/backgrounded\s*·\s*([0-9a-f]+)/#)?.1 else {
+            throw ToolFailure.failed("\(session.name) was stopped but did not start again: \(Self.plain(output, reply)) Open it with claude attach.")
+        }
+        Self.remember(replaced: short)
+        return Self.worktreeId(short: String(next), home: home.isEmpty ? nil : home)
+    }
+
+    /// Whether a session's turn is over with nothing asked: idle, or no longer running at all.
+    static func takesMessage(_ row: [String: Any]) -> Bool {
+        let state = row["state"] as? String
+        let status = row["status"] as? String
+        guard status == nil || status == "idle" else { return false }
+        return state == nil || ["done", "stopped", "failed"].contains(state!)
+    }
+
+    private static func row(_ short: String, claude: String, environment: [String: String]) async -> [String: Any]? {
+        guard let reply = try? await Shell.run(claude, ["agents", "--json", "--all"], environment: environment, timeout: 30),
+              let rows = (try? JSONSerialization.jsonObject(with: reply.out)) as? [[String: Any]] else { return nil }
+        return rows.first { $0["id"] as? String == short }
+    }
+
     /// `claude rm`: the session leaves the list and its worktree goes. It refuses a worktree with
     /// work that is not pushed and names what to pass to remove it anyway; `force` passes that.
     func removeWorktree(id: String, force: Bool) async throws {
@@ -256,6 +323,7 @@ struct ClaudeCodeRunner: SessionRunner {
         guard let claude = ClaudeCode.executable else { throw ToolFailure.failed(unavailableHint) }
         let homes = [""] + Array(Set(Self.load().homes.compactMap(Sessions.resolvedHome)))
             .filter { !ClaudeCode.isStandardHome($0) }.sorted()
+        let replaced = Set(Self.load().replaced ?? [])
         var out: [SessionWorktree] = []
         for home in homes {
             guard let environment = try? ClaudeCode.environment(home: home) else { continue }
@@ -265,7 +333,7 @@ struct ClaudeCodeRunner: SessionRunner {
                 continue
             }
             for row in rows where row["kind"] as? String == "background" {
-                guard let short = row["id"] as? String, let cwd = row["cwd"] as? String else { continue }
+                guard let short = row["id"] as? String, let cwd = row["cwd"] as? String, !replaced.contains(short) else { continue }
                 out.append(await Self.worktree(row, short: short, cwd: cwd, home: home.isEmpty ? nil : home))
             }
         }
@@ -297,6 +365,7 @@ struct ClaudeCodeRunner: SessionRunner {
         // (seen as "done") while the process stays busy. The list does not say what it runs.
         if let state, state != "working", status == "busy" { return SessionStatus(kind: .monitoring) }
         if state == "working" || status == "busy" { return SessionStatus(kind: .working) }
-        return SessionStatus(kind: .idle)
+        // Its turn is over with nothing asked, so a message can carry it on (`send`).
+        return SessionStatus(kind: .idle, takesReply: takesMessage(row))
     }
 }

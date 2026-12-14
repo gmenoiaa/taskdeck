@@ -201,7 +201,7 @@ extension AppStore {
     var waitingCount: Int {
         waitingItems.filter {
             ($0.kind != .assigned || notify.badgeAssigned) && ($0.kind != .pullRequest || notify.badgePullRequests)
-        }.count
+        }.count + operatorState.notices.filter(\.open).count
     }
 
     static let reminderPrefix = "reminder-"
@@ -280,6 +280,20 @@ extension AppStore {
         Runners.of(session)?.capabilities.contains(.message) == true && !status.isBusy && status.takesReply && status.ask == nil
     }
 
+    /// Sends `text` to a session through its runner. A session that carries on under a new id
+    /// (Claude Code resumes it as a new one) is followed there, so its task keeps it.
+    func deliver(_ text: String, to session: AgentSession, runner: any SessionRunner) async throws {
+        guard let moved = try await runner.send(text, to: session), let old = session.worktreeId, moved != old else { return }
+        var changed = false
+        for t in tasks.indices {
+            guard var sessions = tasks[t].sessions, let s = sessions.firstIndex(where: { $0.worktreeId == old }) else { continue }
+            sessions[s].worktreeId = moved
+            tasks[t].sessions = sessions
+            changed = true
+        }
+        if changed { save() }
+    }
+
     /// Sends what was typed in a session's banner to that session. The session is looked at
     /// again first: the banner may be hours old.
     func reply(_ text: String, toSession worktree: String) {
@@ -294,7 +308,7 @@ extension AppStore {
                 guard let status = status(of: session), canReply(to: session, status: status) else {
                     throw ToolFailure.failed("\(session.name) is no longer waiting for a message. Open it to answer there.")
                 }
-                try await runner.send(text, to: session)
+                try await deliver(text, to: session, runner: runner)
                 await refreshSessionStatuses(force: true)
             } catch {
                 Notifier.send(kind: .sessions, title: "Reply not sent", subtitle: label(task),
@@ -325,12 +339,13 @@ extension AppStore {
 
         if let state = pr.state, state == "merged" || state == "closed" {
             if said.insert(state).inserted, announce, old.state == "open" {
-                // Archiving is offered once nothing else of the task is open.
-                let last = state == "merged" && !task.archived
+                // Moving to Done is offered once nothing else of the task is open. Never archiving:
+                // that is always the user's own doing.
+                let last = state == "merged" && !task.archived && role(of: task.status) != .done
                     && !task.pullRequestList.contains { $0.id != pr.id && $0.isOpen && $0.hidden != true }
                 if state == "merged" {
                     tellPullRequest(.merged, pr, task, title: "Pull request #\(pr.number) merged", body: label(task),
-                                    archive: last ? task.id : nil)
+                                    done: last ? task.id : nil)
                 } else if tell {
                     Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) closed without merging",
                                   body: label(task), link: pr.url)
@@ -456,7 +471,10 @@ enum Notifier {
                 } else if let id = info["session"] as? String {
                     Task { @MainActor in Notifier.onSession?(id) }
                 } else if let link = (info["link"] as? String).flatMap(URL.init(string:)) {
-                    Task { @MainActor in NSWorkspace.shared.open(link) }
+                    let space = (info["operatorSpace"] as? String).flatMap(UUID.init(uuidString:))
+                    Task { @MainActor in
+                        if let onLink = Notifier.onLink { onLink(link, space) } else { NSWorkspace.shared.open(link) }
+                    }
                 }
             }
             if let task = (info["reminderTask"] as? String).flatMap(UUID.init(uuidString:)),
@@ -482,8 +500,30 @@ enum Notifier {
             if response.actionIdentifier == Notifier.stopAction, let id = (info["stopTimer"] as? String).flatMap(UUID.init(uuidString:)) {
                 Task { @MainActor in Notifier.onStopTimer?(id) }
             }
-            if response.actionIdentifier == Notifier.archiveAction, let id = (info["archive"] as? String).flatMap(UUID.init(uuidString:)) {
-                Task { @MainActor in Notifier.onArchive?(id) }
+            if response.actionIdentifier == Notifier.doneAction, let id = (info["moveToDone"] as? String).flatMap(UUID.init(uuidString:)) {
+                Task { @MainActor in Notifier.onMoveToDone?(id) }
+            }
+            if response.actionIdentifier.hasPrefix("operator-pick-"),
+               let index = Int(response.actionIdentifier.dropFirst("operator-pick-".count)),
+               let choices = info["operatorChoices"] as? [String], choices.indices.contains(index),
+               let kind = (info["operatorNotice"] as? String).flatMap(Notifier.OperatorNotice.init(rawValue:)) {
+                let notice = Notifier.OperatorButtons(
+                    kind: kind, task: (info["operatorTask"] as? String).flatMap(UUID.init(uuidString:)),
+                    space: (info["operatorSpace"] as? String).flatMap(UUID.init(uuidString:)),
+                    link: (info["link"] as? String).flatMap(URL.init(string:)), session: info["session"] as? String,
+                    record: (info["operatorRecord"] as? String).flatMap(UUID.init(uuidString:)))
+                let question = info["operatorQuestion"] as? String ?? ""
+                Task { @MainActor in Notifier.onOperatorChoice?(choices[index], question, notice) }
+            }
+            if let action = Notifier.OperatorAction(rawValue: response.actionIdentifier),
+               let kind = (info["operatorNotice"] as? String).flatMap(Notifier.OperatorNotice.init(rawValue:)) {
+                let notice = Notifier.OperatorButtons(
+                    kind: kind, task: (info["operatorTask"] as? String).flatMap(UUID.init(uuidString:)),
+                    space: (info["operatorSpace"] as? String).flatMap(UUID.init(uuidString:)),
+                    link: (info["link"] as? String).flatMap(URL.init(string:)), session: info["session"] as? String,
+                    record: (info["operatorRecord"] as? String).flatMap(UUID.init(uuidString:)))
+                let text = (response as? UNTextInputNotificationResponse)?.userText
+                Task { @MainActor in Notifier.onOperator?(action, notice, text) }
             }
             if response.actionIdentifier == Notifier.startAction,
                let id = (info["task"] as? String).flatMap(UUID.init(uuidString:)), let since = info["since"] as? Double {
@@ -532,13 +572,13 @@ enum Notifier {
     /// Each is both the action's and its category's identifier.
     static let replyAction = "reply-session"
     static let stopAction = "stop-timer"
-    static let archiveAction = "archive-task"
+    static let doneAction = "move-to-done"
     /// Set by the store: text typed in a session's banner, and the session's worktree id.
     @MainActor static var onReply: ((String, String) -> Void)?
     /// Set by the store: "Stop Timer" on the banner of a timer that has run for hours.
     @MainActor static var onStopTimer: ((UUID) -> Void)?
-    /// Set by the store: "Archive Task" on the banner of a merged pull request.
-    @MainActor static var onArchive: ((UUID) -> Void)?
+    /// Set by the store: "Move to Done" on the banner of a merged pull request.
+    @MainActor static var onMoveToDone: ((UUID) -> Void)?
     /// A pull request banner's button: what to ask, and of which pull request's session.
     struct Ask {
         var ask: PullRequestAsk
@@ -549,8 +589,94 @@ enum Notifier {
     static let askPrefix = "ask-session-"
     /// Set by the store: the button on a pull request's banner was pressed.
     @MainActor static var onAsk: ((PullRequestAsk, String, UUID) -> Void)?
+    /// The operator's notices and the buttons each carries. The banner's own click still opens
+    /// the link or the session, as for any notice.
+    enum OperatorNotice: String, CaseIterable {
+        case escalate, mergeable, answered, failed
+    }
+    /// Each is both an action's identifier and what the store does with it.
+    enum OperatorAction: String, CaseIterable {
+        case reply = "operator-reply"
+        case openTask = "operator-open-task"
+        case openOperator = "operator-open"
+        case openLink = "operator-open-link"
+        case openSession = "operator-open-session"
+        case stopAnswering = "operator-stop-answering"
+
+        var action: UNNotificationAction {
+            switch self {
+            case .reply:
+                return UNTextInputNotificationAction(identifier: rawValue, title: "Reply to Operator…", options: [],
+                                                     textInputButtonTitle: "Send", textInputPlaceholder: "Your answer to the operator")
+            case .openTask: return UNNotificationAction(identifier: rawValue, title: "Open Task", options: [.foreground])
+            case .openOperator: return UNNotificationAction(identifier: rawValue, title: "Open Operator", options: [])
+            case .openLink: return UNNotificationAction(identifier: rawValue, title: "Open Pull Request", options: [])
+            case .openSession: return UNNotificationAction(identifier: rawValue, title: "Open Session", options: [])
+            case .stopAnswering: return UNNotificationAction(identifier: rawValue, title: "Stop Answering Sessions in This Space", options: [.destructive])
+            }
+        }
+    }
+    struct OperatorButtons {
+        var kind: OperatorNotice
+        var task: UUID?
+        var space: UUID?
+        var link: URL?
+        var session: String?
+        /// The saved notice (`OperatorNoticeRecord`) an answer is marked on.
+        var record: UUID?
+
+        /// The buttons, the first one shown on the banner and the others under Options. Open Task
+        /// only with a task and Open Pull Request only with a link, so no button does nothing.
+        static func actions(_ kind: OperatorNotice, task: Bool, link: Bool) -> [OperatorAction] {
+            let all: [OperatorAction]
+            switch kind {
+            case .escalate: all = [.reply, .openTask, .openOperator]
+            case .mergeable, .failed: all = [.openLink, .openTask, .reply]
+            case .answered: all = [.openSession, .reply, .stopAnswering]
+            }
+            return all.filter { ($0 != .openTask || task) && ($0 != .openLink || link) }
+        }
+
+        static func category(_ kind: OperatorNotice, task: Bool, link: Bool) -> String {
+            "operator-\(kind.rawValue)\(task ? "-task" : "")\(link ? "-link" : "")"
+        }
+
+        static let choicePrefix = "operator-choice-"
+        /// How many notices with answers of their own keep their buttons.
+        static let choiceCategoriesKept = 20
+        static func choiceAction(_ index: Int) -> String { "operator-pick-\(index)" }
+
+        /// The operator's own answers first, then the notice's usual buttons. Named by time, so
+        /// the oldest are the first to go.
+        static func choiceCategory(_ kind: OperatorNotice, choices: [String], task: Bool, link: Bool) -> UNNotificationCategory {
+            let picks = choices.enumerated().map { index, choice in
+                UNNotificationAction(identifier: choiceAction(index), title: choice, options: [])
+            }
+            let stamp = String(format: "%015.3f", Date().timeIntervalSince1970)
+            return UNNotificationCategory(identifier: choicePrefix + stamp + "-" + UUID().uuidString.prefix(8),
+                                          actions: picks + actions(kind, task: task, link: link).map(\.action), intentIdentifiers: [])
+        }
+
+        static var categories: [UNNotificationCategory] {
+            OperatorNotice.allCases.flatMap { kind in
+                [false, true].flatMap { task in
+                    [false, true].map { link in
+                        UNNotificationCategory(identifier: category(kind, task: task, link: link),
+                                               actions: actions(kind, task: task, link: link).map(\.action), intentIdentifiers: [])
+                    }
+                }
+            }
+        }
+    }
+    /// Set by the store: a button on one of the operator's notices, with the text typed for Reply.
+    @MainActor static var onOperator: ((OperatorAction, OperatorButtons, String?) -> Void)?
+    /// Set by the store: one of the answers the operator offered was picked, with its question.
+    @MainActor static var onOperatorChoice: ((String, String, OperatorButtons) -> Void)?
     /// Set by the store: a click on a standup reminder opens that space's update.
     @MainActor static var onStandup: ((UUID) -> Void)?
+    /// Set by the store: a click on a notice's link, with the space it is about when the notice
+    /// says. Opens it in that space's browser and profile (`Browser.open`).
+    @MainActor static var onLink: ((URL, UUID?) -> Void)?
     /// Set by the store: a click on a session's banner opens it in Orca, by its worktree id.
     @MainActor static var onSession: ((String) -> Void)?
 
@@ -571,13 +697,14 @@ enum Notifier {
         let reply = UNTextInputNotificationAction(identifier: replyAction, title: "Reply…", options: [],
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Message to the session")
         let stop = UNNotificationAction(identifier: stopAction, title: "Stop Timer", options: [])
-        let archive = UNNotificationAction(identifier: archiveAction, title: "Archive Task", options: [])
+        let done = UNNotificationAction(identifier: doneAction, title: "Move to Done", options: [])
         center.setNotificationCategories(Set([
             UNNotificationCategory(identifier: replyAction, actions: [reply], intentIdentifiers: []),
             UNNotificationCategory(identifier: stopAction, actions: [stop], intentIdentifiers: []),
-            UNNotificationCategory(identifier: archiveAction, actions: [archive], intentIdentifiers: []),
+            UNNotificationCategory(identifier: doneAction, actions: [done], intentIdentifiers: []),
             UNNotificationCategory(identifier: startCategory, actions: [start], intentIdentifiers: []),
-            UNNotificationCategory(identifier: reminderCategory, actions: [hour, tomorrow], intentIdentifiers: [])] + asks))
+            UNNotificationCategory(identifier: reminderCategory, actions: [hour, tomorrow], intentIdentifiers: [])]
+            + asks + OperatorButtons.categories))
     }
 
     /// Shows a banner on this Mac and hands the same text to every channel that is on and takes
@@ -586,12 +713,15 @@ enum Notifier {
     /// With `startTask`, the notification carries a "Start Timer" button for that task, counting
     /// from `since`. With `ask`, it carries the button that sends that ask to the pull request's
     /// session; with `reply` (a worktree id), a text field whose text goes to that session; with
-    /// `stopTimer` or `archive`, the button that does that to the task. A click opens the standup, else the agent session (a worktree id) in Orca,
+    /// `stopTimer`, the button that stops the task's timer, and with `done`, the one that moves it to Done; with `operatorNotice`, the
+    /// buttons of that operator notice (`OperatorButtons`), about `task` in `space`. A click opens the standup, else the agent session (a worktree id) in Orca,
     /// else the link; with none of them it only brings the app forward.
     static func send(kind: Notice.Kind, title: String, subtitle: String? = nil, body: String, startTask: UUID? = nil,
                      since: Date? = nil, standup: UUID? = nil, session: String? = nil, link: URL? = nil,
                      reminder: (task: UUID, id: UUID)? = nil, ask: Ask? = nil, reply: String? = nil,
-                     stopTimer: UUID? = nil, archive: UUID? = nil) {
+                     stopTimer: UUID? = nil, done: UUID? = nil,
+                     operatorNotice: OperatorNotice? = nil, task: UUID? = nil, space: UUID? = nil, choices: [String] = [],
+                     operatorRecord: UUID? = nil) {
         forward(Notice(kind: kind, title: title, subtitle: subtitle, body: body, link: link))
         guard available else { return }
         let content = UNMutableNotificationContent()
@@ -628,16 +758,44 @@ enum Notifier {
             content.categoryIdentifier = stopAction
             info["stopTimer"] = stopTimer.uuidString
         }
-        if let archive {
-            content.categoryIdentifier = archiveAction
-            info["archive"] = archive.uuidString
+        if let done {
+            content.categoryIdentifier = doneAction
+            info["moveToDone"] = done.uuidString
+        }
+        var choiceCategory: UNNotificationCategory?
+        if let operatorNotice {
+            content.categoryIdentifier = OperatorButtons.category(operatorNotice, task: task != nil, link: link != nil)
+            info["operatorNotice"] = operatorNotice.rawValue
+            if let task { info["operatorTask"] = task.uuidString }
+            if let space { info["operatorSpace"] = space.uuidString }
+            if let operatorRecord { info["operatorRecord"] = operatorRecord.uuidString }
+            if !choices.isEmpty {
+                // A notice's own answers need a category of their own, made for it.
+                let category = OperatorButtons.choiceCategory(operatorNotice, choices: choices, task: task != nil, link: link != nil)
+                content.categoryIdentifier = category.identifier
+                info["operatorChoices"] = choices
+                info["operatorQuestion"] = String(content.body.prefix(300))
+                choiceCategory = category
+            }
         }
         content.userInfo = info
         record(title: title, body: body, problem: nil)
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
-                if let error { record(title: title, body: body, problem: "macOS refused it: " + error.localizedDescription) }
-            }
+        let post = {
+            UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
+                    if let error { record(title: title, body: body, problem: "macOS refused it: " + error.localizedDescription) }
+                }
+        }
+        guard let choiceCategory else { post(); return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationCategories { existing in
+            // The last few notices' answers stay pickable; older ones fall back to the fixed buttons.
+            let kept = existing.filter { !$0.identifier.hasPrefix(OperatorButtons.choicePrefix) }
+            let recent = existing.filter { $0.identifier.hasPrefix(OperatorButtons.choicePrefix) }
+                .sorted { $0.identifier < $1.identifier }.suffix(OperatorButtons.choiceCategoriesKept - 1)
+            center.setNotificationCategories(kept.union(recent).union([choiceCategory]))
+            post()
+        }
     }
 
     /// Hands the notice to the channels that are on, set up and take its kind. Each one on its own:

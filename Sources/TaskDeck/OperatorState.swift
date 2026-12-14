@@ -33,6 +33,9 @@ struct OperatorState: Codable, Equatable {
     /// Merged pull requests followed to production, and the verdicts on them.
     var deploys: [OperatorDeploy] = []
     var verifications: [OperatorVerification] = []
+    /// The notices it sent the user, newest last, so one missed as a banner can still be read
+    /// and answered in the app (`OperatorNoticesList`).
+    var notices: [OperatorNoticeRecord] = []
 
     init() {}
 
@@ -49,6 +52,7 @@ struct OperatorState: Codable, Equatable {
         escalations = try c.decodeIfPresent([OperatorEscalation].self, forKey: .escalations) ?? []
         deploys = try c.decodeIfPresent([OperatorDeploy].self, forKey: .deploys) ?? []
         verifications = try c.decodeIfPresent([OperatorVerification].self, forKey: .verifications) ?? []
+        notices = try c.decodeIfPresent([OperatorNoticeRecord].self, forKey: .notices) ?? []
     }
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator-state.json") }
@@ -136,5 +140,38 @@ extension AppStore {
         } else {
             logOperator(.board, "You dismissed the suggestion for “\(Self.label(task))”.", task: id)
         }
+    }
+}
+
+/// One notice the operator sent: what it said, what its buttons point at, and what the user did.
+struct OperatorNoticeRecord: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var at = Date()
+    var kind: String
+    var title: String
+    var subtitle: String?
+    var body: String
+    var task: UUID?
+    var space: UUID?
+    var link: URL?
+    var session: String?
+    var choices: [String]?
+    /// What the user answered, picked or typed, here or on the banner.
+    var answer: String?
+    var answeredAt: Date?
+    /// Put away without an answer.
+    var dismissed: Bool?
+
+    /// How many are kept.
+    static let kept = 50
+
+    var notice: Notifier.OperatorNotice? { Notifier.OperatorNotice(rawValue: kind) }
+    /// Still waiting on the user: it asked something, and was neither answered nor put away.
+    var open: Bool {
+        answer == nil && dismissed != true && (notice == .escalate || !(choices ?? []).isEmpty)
+    }
+
+    var buttons: Notifier.OperatorButtons? {
+        notice.map { Notifier.OperatorButtons(kind: $0, task: task, space: space, link: link, session: session, record: id) }
     }
 }

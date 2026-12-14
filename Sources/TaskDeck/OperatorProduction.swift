@@ -40,6 +40,9 @@ extension Project {
 
     /// A verifier may run commands only where the space lets the operator run work.
     var verifierMayRunCommands: Bool { verifierRunsCommands == true && operatorAccess.runsWork }
+
+    /// The operator may answer this space's sessions (`board reply`).
+    var operatorMayAnswer: Bool { operatorAnswersSessions == true && operatorAccess.runsWork }
 }
 
 /// A merged pull request on its way to production, followed on this Mac while an operator runs.
@@ -411,7 +414,7 @@ extension AppStore {
     }
 
     /// `board verified`: the operator's verdict on a merge in production.
-    func recordVerification(_ task: TaskItem, verdict: VerifyVerdict, reason: String, number: Int?) async -> BoardReply {
+    func recordVerification(_ task: TaskItem, verdict: VerifyVerdict, reason: String, number: Int?, choices: [String] = []) async -> BoardReply {
         let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure("Say why, in a sentence or two.") }
         let deploys = operatorState.deploys.filter { $0.task == task.id }
@@ -426,11 +429,12 @@ extension AppStore {
         setOperatorState { state in
             state.verifications = Array((state.verifications + [mark]).suffix(200))
         }
-        let entry = logOperator(.board, "Production check of #\(deploy.number) for “\(Self.label(task))”: \(verdict.rawValue). \(mark.reason)", task: task.id)
+        let choices = verdict == .failed ? ((try? OperatorChoices.clean(choices).get()) ?? []) : []
+        let entry = logOperator(.board, "Production check of #\(deploy.number) for “\(Self.label(task))”: \(verdict.rawValue). \(mark.reason)\(OperatorChoices.logged(choices))", task: task.id)
         if verdict == .failed {
-            Notifier.send(kind: .operator, title: "Failed in production", subtitle: Self.label(task),
-                          body: "Pull request #\(deploy.number): \(mark.reason)",
-                          link: task.pullRequestList.first { $0.id == deploy.pullRequest }?.url)
+            sendOperatorNotice(.failed, title: "Failed in production", subtitle: Self.label(task),
+                               body: "Pull request #\(deploy.number): \(mark.reason)", task: task.id, space: task.projectId,
+                               link: task.pullRequestList.first { $0.id == deploy.pullRequest }?.url, choices: choices)
         }
         await removeFinishedScouts(of: task.id)
         guard let updated = self.task(task.id) else { return .failure("The task went away.") }

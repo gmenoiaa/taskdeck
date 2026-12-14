@@ -100,14 +100,14 @@ extension AppStore {
     /// Tells news of a pull request its session could act on. With that ask set to go by itself
     /// (`NotificationSettings.autoAsks`) the message is sent first and the banner says so; when
     /// it could not be sent, or the setting is off, the banner carries the button instead.
-    /// `archive` is the task the banner offers to archive, which takes the button's place.
+    /// `done` is the task the banner offers to move to Done, which takes the button's place.
     func tellPullRequest(_ ask: PullRequestAsk, _ pr: TaskPullRequest, _ task: TaskItem, title: String,
-                         subtitle: String? = nil, body: String, archive: UUID? = nil) {
+                         subtitle: String? = nil, body: String, done: UUID? = nil) {
         let session = sessionToAsk(about: pr, task: task)
         let button = session == nil ? nil : Notifier.Ask(ask: ask, task: task.id, pullRequest: pr.id)
         let banners = notify.pullRequests
         guard notify.autoAsks(ask), let session, let runner = Runners.of(session) else {
-            if banners { Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, link: pr.url, ask: button, archive: archive) }
+            if banners { Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, link: pr.url, ask: button, done: done) }
             return
         }
         let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
@@ -118,7 +118,7 @@ extension AppStore {
             var note = Self.autoAskHeld(status: status(of: session), earlier: autoAsked[pr.id] ?? [], now: now)
             if note == nil {
                 do {
-                    try await runner.send(text, to: session)
+                    try await deliver(text, to: session, runner: runner)
                     autoAsked[pr.id] = (autoAsked[pr.id] ?? []).filter { now.timeIntervalSince($0) < Self.autoAskWindow } + [now]
                     await refreshSessionStatuses(force: true)
                 } catch {
@@ -127,7 +127,7 @@ extension AppStore {
             }
             guard banners else { return }
             Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: "\(note ?? ask.sent) \(body)",
-                          link: pr.url, ask: note == nil ? nil : button, archive: archive)
+                          link: pr.url, ask: note == nil ? nil : button, done: done)
         }
     }
 
@@ -144,7 +144,7 @@ extension AppStore {
         let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
         Task {
             do {
-                try await runner.send(text, to: session)
+                try await deliver(text, to: session, runner: runner)
                 await refreshSessionStatuses(force: true)
             } catch {
                 Notifier.send(kind: .sessions, title: "Message not sent", subtitle: label(task),

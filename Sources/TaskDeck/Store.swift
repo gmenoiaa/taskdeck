@@ -47,6 +47,9 @@ final class AppStore {
     /// When each pull request's session was last sent a message without being asked to, by pull
     /// request id: what keeps an agent that cannot fix its checks from being asked for ever.
     @ObservationIgnored var autoAsked: [String: [Date]] = [:]
+    /// When the operator last answered each session, by `AgentSession.id`, which stays the same
+    /// when a Claude Code session carries on under a new worktree id.
+    @ObservationIgnored var operatorReplied: [UUID: [Date]] = [:]
     /// Tickets already seen as assigned to me; nil until the first look, which only takes note.
     @ObservationIgnored var knownAssigned: Set<String>?
     /// Waiting items the user cleared from the bell's list, by `WaitingItem.id`.
@@ -334,7 +337,10 @@ final class AppStore {
         Notifier.onAsk = { [weak self] ask, pr, task in self?.ask(ask, pullRequest: pr, task: task) }
         Notifier.onReply = { [weak self] text, session in self?.reply(text, toSession: session) }
         Notifier.onStopTimer = { [weak self] id in self?.stopTimer(id) }
-        Notifier.onArchive = { [weak self] id in self?.archive(task: id) }
+        Notifier.onMoveToDone = { [weak self] id in self?.moveToDone(id) }
+        Notifier.onLink = { [weak self] link, space in self?.openNoticeLink(link, space: space) }
+        Notifier.onOperator = { [weak self] action, notice, text in self?.answerOperatorNotice(action, notice, text: text) }
+        Notifier.onOperatorChoice = { [weak self] choice, question, notice in self?.pickOperatorChoice(choice, question: question, notice) }
         Notifier.onReminder = { [weak self] task, id, snooze in self?.answerReminder(task: task, id: id, snooze: snooze) }
         Runners.openRemote = { [weak self] session in await self?.openRemote(session) }
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -814,6 +820,14 @@ final class AppStore {
         closeEntries(at: i)
         tasks[i].archived = true
         save()
+    }
+
+    /// "Move to Done" on a merged pull request's banner: a move like dragging the card, so the
+    /// ticket's status question follows. The board's first Done column.
+    func moveToDone(_ id: UUID) {
+        guard let task = task(id), !task.archived, role(of: task.status) != .done,
+              let done = columns.first(where: { $0.role == .done }) else { return }
+        move(id, to: done.id)
     }
 
     func archive(column columnId: String) {
