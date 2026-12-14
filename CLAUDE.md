@@ -279,6 +279,12 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   capability (`SessionRunner.stop`, `AppStore.canStop`); only `ClaudeCodeRunner` so far, with
   `claude stop`, which keeps the conversation and the worktree. It is what makes a session
   started by mistake removable: a busy one is never offered for removal.
+- Tasks → Clean Up Worktrees… (`CleanupView`, `AppStore.cleanupWorktrees`) lists, across every
+  runner, the worktrees no task needs: task archived or in a Done column (`CleanupReason.of`). A
+  merged pull request alone never counts, since a task in progress or in review may still use the
+  worktree; for a Done task it only picks the group (the runner's word, else the task's saved pull
+  requests from that worktree). It only lists `removableSessions` (this Mac's, not busy, runner answered), leaves
+  out a worktree another task still needs, and removes through `removingWorktrees` like a card does.
 - `ClaudeCodeRunner` runs `claude --bg --worktree <name>` in the repository and reads
   `claude agents --json --all` (per Claude home) for status; never parse `~/.claude/jobs` or the
   daemon's files, which Claude Code calls internal. Its worktree ids are `claude-code:<short id>`

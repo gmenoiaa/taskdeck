@@ -48,6 +48,13 @@ struct TaskDeckApp: App {
         }
         .defaultSize(width: 860, height: 560)
 
+        Window("Clean Up Worktrees", id: "cleanup") {
+            CleanupView()
+                .environment(store)
+                .tint(Theme.accent)
+        }
+        .defaultSize(width: 640, height: 520)
+
         Settings {
             SettingsView()
                 .environment(store)
