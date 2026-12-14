@@ -36,8 +36,51 @@ struct Notice {
     var body: String
     /// Where a click should go, when the notification is about something with a page.
     var link: URL?
+    /// The banner's buttons, for a channel that can answer back. Never more than the banner offers.
+    var actions: [Action] = []
+    /// The worktree id of the session the banner's Reply field answers, when it has one.
+    var reply: String?
 
     var text: String { [subtitle, body].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n") }
+
+    /// One of the banner's buttons. A channel that offers it sends it back through the same
+    /// handler as the banner (`perform`), so a phone can do exactly what the banner does.
+    enum Action: Codable, Equatable {
+        case startTimer(task: UUID, since: Date)
+        case snoozeHour(task: UUID, reminder: UUID)
+        case snoozeTomorrow(task: UUID, reminder: UUID)
+        /// A `PullRequestAsk` by its raw name, so a saved one from a newer version still decodes.
+        case ask(String, task: UUID, pullRequest: String)
+        case stopTimer(UUID)
+        case moveToDone(UUID)
+
+        var title: String {
+            switch self {
+            case .startTimer: return "Start Timer"
+            case .snoozeHour: return "Snooze 1 Hour"
+            case .snoozeTomorrow: return "Tomorrow Morning"
+            case .ask(let name, _, _): return PullRequestAsk(rawValue: name)?.button ?? "Ask Session"
+            case .stopTimer: return "Stop Timer"
+            case .moveToDone: return "Move to Done"
+            }
+        }
+
+        /// Hands the button to the store, as the banner's button does. False when this version
+        /// does not know the action.
+        @MainActor func perform() -> Bool {
+            switch self {
+            case .startTimer(let task, let since): Notifier.onStart?(task, since)
+            case .snoozeHour(let task, let reminder): Notifier.onReminder?(task, reminder, .hour)
+            case .snoozeTomorrow(let task, let reminder): Notifier.onReminder?(task, reminder, .tomorrow)
+            case .ask(let name, let task, let pullRequest):
+                guard let ask = PullRequestAsk(rawValue: name) else { return false }
+                Notifier.onAsk?(ask, pullRequest, task)
+            case .stopTimer(let task): Notifier.onStopTimer?(task)
+            case .moveToDone(let task): Notifier.onMoveToDone?(task)
+            }
+            return true
+        }
+    }
 }
 
 /// Somewhere a notification goes besides the banner on this Mac: a phone, a chat. Adding a service
