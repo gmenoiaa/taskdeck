@@ -170,7 +170,27 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `gh` (`GitHub.pullRequestForOperator`, read only), `board mergeable` marks one ready to merge
   only when `OperatorActions.mergeBlockers` is empty, and `board escalate` sends a notice of kind
   `operator`, which no channel takes unless the user picks it. The operator never merges, never
-  runs `gh pr ready`, never writes to a tracker and never answers a session's question.
+  runs `gh pr ready` and never writes to a tracker. With `Project.operatorAnswersSessions` at
+  `work`, `board reply` sends a session its own words (`operatorReply`), only where
+  `canReply` holds (turn over, waiting for text: never a permission or a list of choices),
+  under `OperatorActions.replyLength`, at most `replyLimit` per session in `replyWindow`
+  (`operatorReplied`, by `AgentSession.id`), with an `operator` notice and the text in the log.
+- The operator's notices (escalate, ready to merge, answered a session, failed in production)
+  carry buttons (`Notifier.OperatorButtons`, `AppStore.answerOperatorNotice`): open the task,
+  the pull request, the session or the operator, stop it answering in that space, and Reply to
+  Operator. A reply is not typed into the operator's session: it becomes `userSays` news for
+  `board wait` (`tellOperator`), so it reaches the operator in any runner, busy or not, and is
+  written in the log. A button never merges or does what only the operator's verbs may do.
+  `escalate`, `mergeable` and `verified failed` take up to three `--option` answers
+  (`OperatorChoices`), shown first on that notice in a category made for it (the last 20 kept);
+  a pick is sent back the same way as a typed reply, as words only.
+  Every operator notice goes through `sendOperatorNotice`, which keeps it in
+  `OperatorState.notices` (last 50, this Mac only): the bell's list (`WaitingList.swift`) shows
+  them with the same buttons, and the bell's count and the Dock badge include those still waiting
+  on the user (`OperatorNoticeRecord.open`) until answered, here or on the banner, or cleared;
+  answered ones stay under "Earlier". Every row of the bell's list carries the buttons its banner
+  has (reply to a session, ask a pull request's session, snooze a reminder): a new kind of
+  waiting item gets its buttons there too.
 - After a merge (`OperatorProduction.swift`), a space with `Project.deployRule` has its merged pull
   requests followed to production on the Mac running the operator (`OperatorState.deploys`, never
   synced): at merge, once every workflow in the repository's `Repository.deployWorkflows` succeeded on a commit containing the
@@ -253,9 +273,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `working`.
 - A pull request's banner (conflict, failed checks, a review or comment) carries a button that
   sends its session a message (`PullRequestAsk.swift`, `SessionRunner.send`, capability
-  `message`); the task's pull request list offers the same. Only Orca takes messages so far, and
-  only into a terminal it says an agent runs in: the same text in a plain shell would be run as a
-  command. The message is fixed text with the pull request's address, never GitHub's words. A
+  `message`); the task's pull request list offers the same. Orca types it only into a terminal it
+  says an agent runs in: the same text in a plain shell would be run as a command. Claude Code
+  has no way to type into a background session: `ClaudeCodeRunner.send` stops one whose turn is
+  over (`takesMessage`) and resumes it with `claude --bg --resume <sessionId>` in its folder, with
+  its name, its permission mode (the last `permissionMode` in its transcript,
+  `SessionTranscript.permissionMode`) and its GitHub account. It carries on under a new short id:
+  `send` returns the new worktree id, every message goes through `AppStore.deliver`, which moves
+  the task's session to it, and the old id is kept in `claude-code.json` (`replaced`) so its row
+  is not listed again. A busy Claude Code session is refused, never stopped. The message is fixed text with the pull request's address, never GitHub's words. A
   session on another Mac gets no button.
 - With "Ask the session without me" on for that kind of news (`NotificationSettings.autoAskChecks`,
   `autoAskConflict`, `autoAskFeedback`, `autoAskApproved`, `autoAskMerged`, all off by default), `tellPullRequest` sends the same
@@ -271,7 +297,8 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   while `SessionStatus.takesReply` and no `ask`: at a permission prompt or a list of choices typed
   text would pick an option. The session is read again before sending, since a banner can be hours
   old. "Timer still running" has Stop Timer (this Mac's entries only) and a merged pull request
-  has Archive Task, when no other pull request of the task is open.
+  has Move to Done, when no other pull request of the task is open and the card is not in a
+  Done column yet. Nothing archives a task but the user's own Archive.
 - A stopped session of this Mac that works again was answered (`AppStore.wasAnswered`); if its
   task has no timer running, a banner offers Start Timer, at most every half hour per task. It
   follows the "Remind me when I work with no timer" setting.

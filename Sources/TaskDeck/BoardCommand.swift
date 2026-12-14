@@ -25,12 +25,15 @@ enum BoardCommand {
       queue <task> [--repo <name>]        Queue a task judged ready for the agents
       ask <task> checks|conflict|feedback|approved [--pr <n>]
                                           Send the pull request's session its fixed message
+      reply <task> [--session <name>] <answer>
+                                          Answer a session that finished its turn and waits for text
       pr <task> [--pr <n>]                Read a pull request: checks, reviews, comments
-      mergeable <task> <reason> [--pr <n>]
+      mergeable <task> <reason> [--pr <n>] [--option <answer>]...
                                           Say a pull request is ready for the user to merge
-      escalate [--task <task>] <reason>   Tell the user they are needed
+      escalate [--task <task>] <reason> [--option <answer>]...
+                                          Tell the user they are needed, with up to three answers to pick
       verify <task> [--pr <n>]            Start a session that checks a deployed merge in production
-      verified <task> passed|failed|unclear <reason> [--pr <n>]
+      verified <task> passed|failed|unclear <reason> [--pr <n>] [--option <answer>]...
                                           Record the production check's verdict
     A task is its ticket reference (#123, ABC-12, repo#4), its address or the start of its id.
     A column or space is its name or id.
@@ -77,11 +80,15 @@ enum BoardCommand {
 
         var options: [String: String] = [:]
         var rest: [String] = []
+        var choices: [String] = []
         var words = words.dropFirst()
         while let word = words.popFirst() {
-            if word.hasPrefix("--") {
+            if word == "--option" {
+                guard let value = words.popFirst(), !value.isEmpty else { return .failure(Problem("--option needs a value.")) }
+                choices.append(value)
+            } else if word.hasPrefix("--") {
                 let name = String(word.dropFirst(2))
-                guard ["space", "column", "task", "since", "timeout", "blocked-by", "repo", "pr"].contains(name) else { return .failure(Problem("Unknown option \(word).")) }
+                guard ["space", "column", "task", "since", "timeout", "blocked-by", "repo", "pr", "session"].contains(name) else { return .failure(Problem("Unknown option \(word).")) }
                 guard let value = words.popFirst(), !value.isEmpty else { return .failure(Problem("\(word) needs a value.")) }
                 options[name] = value
             } else {
@@ -97,6 +104,15 @@ enum BoardCommand {
         if verb != .scout, verb != .queue, options["repo"] != nil { return .failure(Problem("--repo is for “scout” and “queue”.")) }
         if ![.ask, .pr, .mergeable, .verify, .verified].contains(verb), options["pr"] != nil {
             return .failure(Problem("--pr is for “ask”, “pr”, “mergeable”, “verify” and “verified”."))
+        }
+        if !choices.isEmpty {
+            guard [.escalate, .mergeable, .verified].contains(verb) else {
+                return .failure(Problem("--option is for “escalate”, “mergeable” and “verified”."))
+            }
+            switch OperatorChoices.clean(choices) {
+            case .failure(let problem): return .failure(Problem(problem.message))
+            case .success(let clean): request.choices = clean
+            }
         }
         if let text = options["pr"] {
             guard let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text), number > 0 else {
@@ -186,6 +202,13 @@ enum BoardCommand {
             }
             request.task = rest[0]
             request.kind = kind
+        case .reply:
+            guard rest.count >= 2, options.keys.allSatisfy({ $0 == "session" }) else {
+                return .failure(Problem("“reply” takes a task and the answer, and --session if more than one of its sessions waits."))
+            }
+            request.task = rest[0]
+            request.text = rest.dropFirst().joined(separator: " ")
+            request.session = options["session"]
         case .pr:
             guard rest.count == 1, options.keys.allSatisfy({ $0 == "pr" }) else {
                 return .failure(Problem("“pr” takes one task, and --pr if it has several."))
@@ -244,7 +267,7 @@ enum BoardCommand {
         case .wait: seconds = (request.timeout ?? BoardRequest.waitDefault) + 30
         case .ticket: seconds = 120
         case .scout: seconds = 240
-        case .queue, .ask, .pr: seconds = 120
+        case .queue, .ask, .pr, .reply: seconds = 120
         case .verify: seconds = 240
         default: seconds = 15
         }

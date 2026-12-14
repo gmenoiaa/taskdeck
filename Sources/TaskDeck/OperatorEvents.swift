@@ -25,6 +25,8 @@ struct OperatorEvent: Codable, Equatable {
         case verifyDone
         /// New comments on the ticket of a task whose pull request was merged.
         case ticketComment
+        /// The user answered one of the operator's notices; `detail` is what they typed.
+        case userSays
     }
 
     var seq: Int

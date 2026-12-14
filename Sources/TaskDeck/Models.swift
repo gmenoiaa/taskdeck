@@ -158,6 +158,9 @@ struct Project: Identifiable, Codable, Hashable {
     /// The verifier runs as a normal session (commands allowed) instead of read-only. Only at
     /// `OperatorLevel.work`.
     var verifierRunsCommands: Bool?
+    /// The operator may answer a session of this space that finished its turn and waits for text
+    /// (`board reply`). Only at `OperatorLevel.work`.
+    var operatorAnswersSessions: Bool?
 
     static let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .red, .indigo]
     var color: Color { Project.palette[abs(colorIndex) % Project.palette.count] }

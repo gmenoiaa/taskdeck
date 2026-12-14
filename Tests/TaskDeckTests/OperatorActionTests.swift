@@ -96,4 +96,79 @@ final class OperatorActionTests: XCTestCase {
         XCTAssertEqual(project.operatorAccess, .off)
         XCTAssertFalse(OperatorLevel.act.runsWork)
     }
+
+    func testAnsweringSessionsNeedsWorkAndTheSwitch() {
+        var space = Project(name: "S")
+        space.operatorAnswersSessions = true
+        space.operatorLevel = OperatorLevel.act.rawValue
+        XCTAssertFalse(space.operatorMayAnswer)
+        space.operatorLevel = OperatorLevel.work.rawValue
+        XCTAssertTrue(space.operatorMayAnswer)
+        space.operatorAnswersSessions = nil
+        XCTAssertFalse(space.operatorMayAnswer)
+    }
+
+    func testTheRunbookKeepsDecisionsForTheUser() {
+        let text = OperatorHome.runbook
+        XCTAssertTrue(text.contains("bin/taskdeck reply"))
+        XCTAssertTrue(text.contains("Never decide for the user"))
+        XCTAssertTrue(text.contains("permission or a list of choices"))
+    }
+
+    func testOperatorNoticesOfferOnlyButtonsThatDoSomething() {
+        typealias B = Notifier.OperatorButtons
+        XCTAssertEqual(B.actions(.escalate, task: true, link: true), [.reply, .openTask, .openOperator])
+        XCTAssertEqual(B.actions(.escalate, task: false, link: false), [.reply, .openOperator])
+        XCTAssertEqual(B.actions(.mergeable, task: true, link: true), [.openLink, .openTask, .reply])
+        XCTAssertEqual(B.actions(.failed, task: true, link: false), [.openTask, .reply])
+        XCTAssertEqual(B.actions(.answered, task: true, link: false), [.openSession, .reply, .stopAnswering])
+        // One category per combination, each named apart.
+        XCTAssertEqual(Set(B.categories.map(\.identifier)).count, Notifier.OperatorNotice.allCases.count * 4)
+    }
+
+    func testTheRunbookSaysWhatTheUserSays() {
+        XCTAssertTrue(OperatorHome.runbook.contains("`userSays`"))
+    }
+
+    func testANoticeLinkFindsItsTask() {
+        let apideck = UUID(), slate = UUID()
+        var web = TaskItem(projectId: apideck, title: "Web")
+        web.pullRequests = [TaskPullRequest(slug: "Acme/Web", number: 12)]
+        var shop = TaskItem(projectId: slate, title: "Shop")
+        shop.url = "https://slate.atlassian.net/browse/SHOP-4"
+        let tasks = [web, shop]
+        let find = { NoticeLinks.task(for: URL(string: $0)!, among: tasks)?.projectId }
+        XCTAssertEqual(find("https://github.com/acme/web/pull/12"), apideck)
+        XCTAssertEqual(find("https://github.com/acme/web/pull/12#issuecomment-1"), apideck)
+        XCTAssertEqual(find("https://github.com/acme/web/pull/12/files"), apideck)
+        XCTAssertNil(find("https://github.com/acme/web/pull/120"))
+        XCTAssertEqual(find("https://slate.atlassian.net/browse/SHOP-4?focusedCommentId=9"), slate)
+    }
+
+    func testOfferedAnswersComeFirstAndOnlyAsWords() {
+        let category = Notifier.OperatorButtons.choiceCategory(.escalate, choices: ["Merge it", "Wait"], task: true, link: false)
+        XCTAssertTrue(category.identifier.hasPrefix(Notifier.OperatorButtons.choicePrefix))
+        XCTAssertEqual(category.actions.map(\.title), ["Merge it", "Wait", "Reply to Operator…", "Open Task", "Open Operator"])
+        XCTAssertEqual(OperatorChoices.picked("Wait", question: "Merge #4?"), "Picked “Wait” on your notification: Merge #4?")
+        XCTAssertTrue(OperatorHome.runbook.contains("--option"))
+    }
+
+    func testAKeptNoticeWaitsUntilAnsweredOrPutAway() throws {
+        var notice = OperatorNoticeRecord(kind: "escalate", title: "The operator needs you", body: "Split it?")
+        XCTAssertTrue(notice.open)
+        notice.answer = "Split it"
+        XCTAssertFalse(notice.open)
+        let merge = OperatorNoticeRecord(kind: "mergeable", title: "Ready to merge", body: "#4")
+        XCTAssertFalse(merge.open, "a notice that asks nothing does not wait")
+        var asking = merge
+        asking.choices = ["Merge it", "Wait"]
+        XCTAssertTrue(asking.open)
+        asking.dismissed = true
+        XCTAssertFalse(asking.open)
+        XCTAssertEqual(asking.buttons?.record, asking.id)
+
+        // A state file from before notices were kept still loads.
+        let old = try BoardCoding.decoder.decode(OperatorState.self, from: Data(#"{"suggestions":[]}"#.utf8))
+        XCTAssertTrue(old.notices.isEmpty)
+    }
 }

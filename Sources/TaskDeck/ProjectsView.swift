@@ -198,6 +198,11 @@ struct ProjectEditor: View {
                         }
                         Text("Suggest: the operator session sees this space's tasks, with their tickets, sessions and pull requests, waits for news on them, and suggests tasks to start on their cards. Suggest and move cards: it can also move this space's cards. Run work: it can also queue tasks it judged ready for the agents (a few a day, Settings, Agents, Operator) and send a pull request's session the same fixed message as the banner's button. It never merges, and never writes to the tracker. Only when this Mac shares its board (Settings, Agents, Operator). Never the notes, reminders or tracked time.")
                             .font(.caption).foregroundStyle(.secondary)
+                        Toggle("Let the operator answer sessions", isOn: Binding(get: { project.operatorAnswersSessions ?? false },
+                                                                                set: { project.operatorAnswersSessions = $0 ? true : nil }))
+                            .disabled(project.operatorAccess != .work)
+                        Text("With “Run work”: when a session of this Mac (Orca or Claude Code) finishes its turn asking something, the operator may answer it in its own words, when the ticket or the pull request settles it. Never a permission or a list of choices, and never merging, deploying, deleting, production or secrets: those it escalates to you. At most three answers per session in two hours; you get a notification with each answer, and the Operator Log keeps them. A Claude Code session is stopped and resumed with the answer, so it keeps its conversation under a new id.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     if project.operatorAccess != .off {
                         Section("After merge") {

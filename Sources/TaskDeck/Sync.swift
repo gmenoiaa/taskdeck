@@ -23,7 +23,8 @@ enum SyncSchema {
     // 10: repositories are records of their own ("repo:<owner/name>", `Repository`), and a space
     //    lists the ones it works in (`Project.repositoryKeys`). `Project.verifyInstructions` becomes
     //    the part shared by the space's repositories; each has its own (`Repository.verifyNotes`).
-    static let current = 10
+    // 11: `Project.operatorAnswersSessions`, the operator answering this space's sessions.
+    static let current = 11
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

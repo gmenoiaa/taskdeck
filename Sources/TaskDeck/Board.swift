@@ -36,6 +36,7 @@ struct BoardRequest: Codable, Equatable {
         case spaces, columns, list, show, move, log, wait, suggest, unsuggest, ticket, readiness, scout
         case queue, ask, pr, mergeable, escalate
         case verify, verified
+        case reply
     }
 
     /// `wait` gives up after this many seconds without news, unless told otherwise. Under the
@@ -63,6 +64,11 @@ struct BoardRequest: Codable, Equatable {
     var pr: Int?
     /// `ask`: what to ask (`PullRequestAsk`).
     var kind: String?
+    /// `reply`: which of the task's sessions, by name, when more than one waits.
+    var session: String?
+    /// `escalate`, `mergeable`, `verified`: answers the user can pick on the notification
+    /// (`OperatorChoices`). The pick comes back to the operator as `userSays` news.
+    var choices: [String]?
 }
 
 /// The answer: `ok` with whatever the verb returns, or an error the command prints.
@@ -157,6 +163,8 @@ struct BoardSession: Codable, Equatable {
     var state: String
     /// What it is stopped on, a question or a permission.
     var ask: String?
+    /// Its turn is over and it waits for typed text: what `reply` can answer. Only on this Mac.
+    var takesReply: Bool?
     /// The gist of its last answer. Only `show` sends it.
     var lastMessage: String?
 }
@@ -267,6 +275,7 @@ extension AppStore {
                 id: session.id, runner: session.runnerId, mac: hostName(session.host), name: session.name,
                 repository: session.repoName, startedAt: session.startedAt, queued: session.queued == true,
                 state: status?.kind.rawValue ?? "unknown", ask: status?.ask,
+                takesReply: status.map { canReply(to: session, status: $0) && !session.isRemote } == true ? true : nil,
                 lastMessage: detailed ? status?.summary : nil)
         }
         return BoardTask(
@@ -429,6 +438,12 @@ extension AppStore {
             case .success(let task): return await operatorAsk(task, kind: kind, number: request.pr)
             }
 
+        case .reply:
+            switch find(request.task) {
+            case .failure(let failure): return failure.reply
+            case .success(let task): return await operatorReply(task, session: request.session, text: request.text ?? "")
+            }
+
         case .pr:
             switch find(request.task) {
             case .failure(let failure): return failure.reply
@@ -438,7 +453,7 @@ extension AppStore {
         case .mergeable:
             switch find(request.task) {
             case .failure(let failure): return failure.reply
-            case .success(let task): return operatorMergeable(task, number: request.pr, reason: request.text ?? "")
+            case .success(let task): return operatorMergeable(task, number: request.pr, reason: request.text ?? "", choices: request.choices ?? [])
             }
 
         case .escalate:
@@ -449,7 +464,7 @@ extension AppStore {
                 case .success(let found): task = found
                 }
             }
-            return operatorEscalate(task, reason: request.text ?? "")
+            return operatorEscalate(task, reason: request.text ?? "", choices: request.choices ?? [])
 
         case .verify:
             switch find(request.task) {
@@ -463,7 +478,8 @@ extension AppStore {
             }
             switch find(request.task) {
             case .failure(let failure): return failure.reply
-            case .success(let task): return await recordVerification(task, verdict: verdict, reason: request.text ?? "", number: request.pr)
+            case .success(let task):
+                return await recordVerification(task, verdict: verdict, reason: request.text ?? "", number: request.pr, choices: request.choices ?? [])
             }
         }
     }

@@ -48,6 +48,13 @@ final class ClaudeDesktopRunnerTests: XCTestCase {
         XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "waiting"]).kind, .yourTurn)
         XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "busy"]).kind, .working)
         XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "idle"]).kind, .idle)
+        // A turn that is over takes a message; one still working or asking does not.
+        XCTAssertTrue(ClaudeCodeRunner.status(of: ["status": "idle", "state": "done"]).takesReply)
+        XCTAssertTrue(ClaudeCodeRunner.takesMessage(["state": "stopped"]))
+        XCTAssertFalse(ClaudeCodeRunner.takesMessage(["status": "busy", "state": "done"]))
+        XCTAssertFalse(ClaudeCodeRunner.takesMessage(["status": "waiting"]))
+        XCTAssertFalse(ClaudeCodeRunner.takesMessage(["status": "idle", "state": "blocked"]))
+        XCTAssertFalse(ClaudeCodeRunner.takesMessage(["status": "idle", "state": "working"]))
         // A background session: its turn's state beside the process's.
         XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "busy", "state": "working"]).kind, .working)
         XCTAssertEqual(ClaudeCodeRunner.status(of: ["status": "busy", "state": "done"]).kind, .monitoring)
@@ -68,5 +75,21 @@ final class ClaudeDesktopRunnerTests: XCTestCase {
         let route = RemoteSession.route(host: "B", runner: ClaudeDesktopRunner.id, name: "Desk", peers: [])
         guard case .problem(let text) = route else { return XCTFail("a desktop session cannot open over SSH") }
         XCTAssertTrue(text.contains("Claude Desktop"))
+    }
+
+    func testThePermissionModeComesFromTheTranscript() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("claude-home-\(UUID().uuidString)")
+        let worktree = "/tmp/repo/.claude/worktrees/web-4"
+        let id = UUID().uuidString.lowercased()
+        let folder = home.appendingPathComponent("projects/\(SessionTranscript.projectFolder(worktree))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = folder.appendingPathComponent("\(id).jsonl")
+        try [#"{"type":"user","permissionMode":"plan"}"#, #"{"type":"user","permissionMode":"bypassPermissions"}"#].joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(SessionTranscript.permissionMode(session: id, worktree: worktree, home: home.path), "bypassPermissions")
+        // A mode this app does not know is left to Claude Code's default.
+        try #"{"type":"user","permissionMode":"somethingNew"}"#.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertNil(SessionTranscript.permissionMode(session: id, worktree: worktree, home: home.path))
+        XCTAssertNil(SessionTranscript.permissionMode(session: UUID().uuidString, worktree: worktree, home: home.path))
     }
 }

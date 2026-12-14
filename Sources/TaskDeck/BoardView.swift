@@ -689,7 +689,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 if boardShared {
                     OperatorToolbarButton()
                 }
-                let waiting = store.waitingItems.count
+                let waiting = store.waitingItems.count + store.operatorState.notices.filter(\.open).count
                 Button { showWaiting.toggle() } label: {
                     HStack(spacing: 3) {
                         Image(systemName: waiting == 0 ? "bell" : "bell.badge")
@@ -955,96 +955,6 @@ private struct NoToolbarTitle: ViewModifier {
 
 /// What the main window offers to the menu bar. Nil while another window is in front.
 /// What the Dock badge counts, one line each. A click goes to where the thing is dealt with.
-private struct WaitingList: View {
-    @Environment(AppStore.self) private var store
-    let open: (AppStore.WaitingItem) -> Void
-
-    var body: some View {
-        let items = store.waitingItems
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Waiting for you").font(.headline)
-                Spacer()
-                if !items.isEmpty {
-                    Button("Clear all") { store.clearWaiting(items.map(\.id)) }
-                        .buttonStyle(.borderless).font(.callout)
-                        .help("Take everything off this list. Each item comes back if it happens again.")
-                }
-            }
-            if items.isEmpty {
-                Text("Nothing is waiting for you.").font(.callout).foregroundStyle(.secondary)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(items) { item in
-                            HStack(spacing: 4) {
-                                Button { open(item) } label: { row(item) }.buttonStyle(.plain)
-                                Button { store.clearWaiting([item.id]) } label: {
-                                    Image(systemName: "xmark").font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 20, height: 20).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .help("Clear this one. It comes back if it happens again.")
-                            }
-                        }
-                    }
-                }
-                // A scroll view has no height of its own in a popover.
-                .frame(height: min(360, items.reduce(0) { $0 + Self.height($1) + 4 }))
-            }
-        }
-        .padding(14)
-        .frame(width: 340)
-    }
-
-    /// Rows have a fixed height because the list is sized by adding them up.
-    private static func height(_ item: AppStore.WaitingItem) -> CGFloat { item.note == nil ? 40 : 68 }
-
-    private func row(_ item: AppStore.WaitingItem) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon(item.kind)).foregroundStyle(color(item.kind)).frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                if let task = item.task {
-                    Text("\(task.displayRef) \(task.title)".trimmingCharacters(in: .whitespaces)).lineLimit(1)
-                } else if let title = item.title {
-                    Text(title).lineLimit(1)
-                }
-                let alone = item.task == nil && item.title == nil
-                Text(item.detail).font(alone ? .body : .caption)
-                    .foregroundStyle(alone ? .primary : .secondary).lineLimit(1)
-                if let note = item.note {
-                    Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(height: Self.height(item), alignment: .top)
-        .contentShape(Rectangle())
-        .help(item.note.map { "\(item.detail)\n\($0)" } ?? item.detail)
-    }
-
-    private func icon(_ kind: AppStore.WaitingItem.Kind) -> String {
-        switch kind {
-        case .yourTurn: return "bubble.left.fill"
-        case .pullRequest: return "arrow.triangle.pull"
-        case .repository: return "questionmark.folder"
-        case .notStarted: return "exclamationmark.triangle.fill"
-        case .assigned: return "tray.and.arrow.down"
-        case .reminder: return "bell.fill"
-        }
-    }
-
-    private func color(_ kind: AppStore.WaitingItem.Kind) -> Color {
-        switch kind {
-        case .yourTurn, .repository, .reminder: return .orange
-        case .notStarted: return .red
-        case .pullRequest: return .orange
-        case .assigned: return .secondary
-        }
-    }
-}
-
 /// Finds the toolbar's search field in the window and gives it the keyboard. Focus state alone
 /// does not do it: a toolbar item is hosted outside the view that owns the state, so setting
 /// it from a menu command is not reliably carried over.

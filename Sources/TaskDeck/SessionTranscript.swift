@@ -39,6 +39,31 @@ enum SessionTranscript {
 
     // MARK: Reading
 
+    /// Claude Code names a project's folder after its path, with everything but letters and
+    /// digits turned into dashes.
+    static func projectFolder(_ path: String) -> String {
+        String(path.unicodeScalars.map { scalar -> Character in
+            scalar.isASCII && CharacterSet.alphanumerics.contains(scalar) ? Character(scalar) : "-"
+        })
+    }
+
+    /// The permission mode a session last ran in, from its own transcript, when it is one
+    /// Claude Code takes back with `--permission-mode`. Nil for the default mode, or none found.
+    static func permissionMode(session id: String, worktree path: String, home: String) -> String? {
+        let file = URL(fileURLWithPath: home).appendingPathComponent("projects/\(projectFolder(path))/\(id).jsonl")
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: size > 262_144 ? size - 262_144 : 0)
+        guard let data = try? handle.readToEnd(), let text = String(data: data, encoding: .utf8) else { return nil }
+        guard let mode = text.matches(of: #/"permissionMode"\s*:\s*"([A-Za-z]+)"/#).last?.1 else { return nil }
+        return knownModes.contains(String(mode)) ? String(mode) : nil
+    }
+
+    /// Modes passed on as they are; anything else (a mode a newer Claude Code adds) is left to
+    /// Claude Code's own default, which asks more, not less.
+    static let knownModes: Set<String> = ["acceptEdits", "plan", "bypassPermissions", "auto", "dontAsk"]
+
     /// Transcripts grow to megabytes and are asked about every few seconds; the answer is kept
     /// for as long as the file is untouched.
     private struct Cached { var modified: Date; var size: Int; var last: Last? }
@@ -51,11 +76,7 @@ enum SessionTranscript {
 
     private static func read(worktree path: String, homes: [String]) -> Last? {
         let files = FileManager.default
-        // Claude Code names a project's folder after its path, with everything but letters and
-        // digits turned into dashes.
-        let folder = String(path.unicodeScalars.map { scalar -> Character in
-            scalar.isASCII && CharacterSet.alphanumerics.contains(scalar) ? Character(scalar) : "-"
-        })
+        let folder = projectFolder(path)
         var candidates: [(url: URL, modified: Date, size: Int)] = []
         for home in homes {
             let directory = URL(fileURLWithPath: home).appendingPathComponent("projects/\(folder)")

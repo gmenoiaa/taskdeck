@@ -65,6 +65,16 @@ final class BoardTests: XCTestCase {
         // The operator never sends a session words of its own, and merged is not an ask.
         XCTAssertThrowsError(try BoardCommand.parse(["ask", "#1", "checks", "please", "fix"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["ask", "#1", "merged"]).get())
+        XCTAssertEqual(try BoardCommand.parse(["reply", "#4", "Yes,", "open", "it", "--session", "web-4"]).get(),
+                       BoardRequest(verb: .reply, task: "#4", text: "Yes, open it", session: "web-4"))
+        XCTAssertThrowsError(try BoardCommand.parse(["reply", "#4"]).get())
+        XCTAssertEqual(try BoardCommand.parse(["escalate", "Which", "way?", "--option", "Merge it", "--option", "Wait"]).get(),
+                       BoardRequest(verb: .escalate, text: "Which way?", choices: ["Merge it", "Wait"]))
+        XCTAssertThrowsError(try BoardCommand.parse(["escalate", "x", "--option", "a", "--option", "b", "--option", "c", "--option", "d"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["escalate", "x", "--option", String(repeating: "a", count: 41)]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["escalate", "x", "--option", "Yes", "--option", "yes"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["move", "#1", "done", "--option", "Yes"]).get())
+        XCTAssertThrowsError(try BoardCommand.parse(["reply", "#4", "yes", "--pr", "2"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["ask", "#1", "checks", "--pr", "x"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["show", "#1", "--pr", "2"]).get())
         XCTAssertThrowsError(try BoardCommand.parse(["queue", "#1", "#2"]).get())
@@ -120,7 +130,7 @@ final class BoardTests: XCTestCase {
     /// here on purpose, after checking it is not a note, a reminder, tracked time or a path.
     func testATaskGoesOutWithOnlyTheListedFields() throws {
         let session = BoardSession(id: UUID(), runner: "orca", mac: "This Mac", name: "web-9", repository: "web",
-                                   startedAt: Date(), queued: true, state: "working", ask: "May I?", lastMessage: "Done")
+                                   startedAt: Date(), queued: true, state: "working", ask: "May I?", takesReply: true, lastMessage: "Done")
         var pr = TaskPullRequest(slug: "o/web", number: 4)
         pr.state = "open"
         pr.title = "Fix"
@@ -150,7 +160,7 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(Set((object["readiness"] as! [String: Any]).keys), ["verdict", "reason", "blockedBy", "at", "stale"])
         XCTAssertEqual(Set((object["scout"] as! [String: Any]).keys), ["question", "state", "startedAt", "finishedAt", "answer"])
         let sessionKeys = Set(((object["sessions"] as! [[String: Any]])[0]).keys)
-        XCTAssertEqual(sessionKeys, ["id", "runner", "mac", "name", "repository", "startedAt", "queued", "state", "ask", "lastMessage"])
+        XCTAssertEqual(sessionKeys, ["id", "runner", "mac", "name", "repository", "startedAt", "queued", "state", "ask", "takesReply", "lastMessage"])
     }
 
     func testOnlySharedSpacesAreSeen() {
