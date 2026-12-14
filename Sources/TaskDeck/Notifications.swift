@@ -295,13 +295,17 @@ extension AppStore {
     }
 
     /// Sends what was typed in a session's banner to that session. The session is looked at
-    /// again first: the banner may be hours old.
-    func reply(_ text: String, toSession worktree: String) {
+    /// again first: the banner may be hours old. With `report` (a reply from a phone), the outcome
+    /// goes there rather than to a banner.
+    func reply(_ text: String, toSession worktree: String, report: ((Error?) -> Void)? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         guard let task = tasks.first(where: { sessions(of: $0).contains { $0.worktreeId == worktree && !$0.isRemote } }),
               let session = sessions(of: task).first(where: { $0.worktreeId == worktree && !$0.isRemote }),
-              let runner = Runners.of(session) else { return }
+              let runner = Runners.of(session) else {
+            report?(ToolFailure.failed("That session is no longer on this Mac's board."))
+            return
+        }
         Task {
             await refreshSessionStatuses(force: true)
             do {
@@ -310,7 +314,9 @@ extension AppStore {
                 }
                 try await deliver(text, to: session, runner: runner)
                 await refreshSessionStatuses(force: true)
+                report?(nil)
             } catch {
+                if let report { return report(error) }
                 Notifier.send(kind: .sessions, title: "Reply not sent", subtitle: label(task),
                               body: error.localizedDescription, session: worktree)
             }
@@ -539,7 +545,7 @@ enum Notifier {
     static var channelSettings: [String: ChannelSettings] = [:]
 
     /// Where notifications go besides this Mac's banners.
-    static let channels: [any NotificationChannel] = [PushoverChannel()]
+    static let channels: [any NotificationChannel] = [PushoverChannel(), TelegramChannel()]
 
     /// The sounds that can be picked: the system's alert sounds that build.sh copied into the
     /// bundle. Empty when running without the bundle.
@@ -728,7 +734,17 @@ enum Notifier {
                      stopTimer: UUID? = nil, done: UUID? = nil,
                      operatorNotice: OperatorNotice? = nil, task: UUID? = nil, space: UUID? = nil, choices: [String] = [],
                      operatorRecord: UUID? = nil) {
-        forward(Notice(kind: kind, title: title, subtitle: subtitle, body: body, link: link))
+        // The operator's buttons and answers stay on the Mac: a channel gets its text only.
+        var actions: [Notice.Action] = []
+        if let startTask, let since { actions.append(.startTimer(task: startTask, since: since)) }
+        if let reminder {
+            actions += [.snoozeHour(task: reminder.task, reminder: reminder.id), .snoozeTomorrow(task: reminder.task, reminder: reminder.id)]
+        }
+        if let ask { actions.append(.ask(ask.ask.rawValue, task: ask.task, pullRequest: ask.pullRequest)) }
+        if let stopTimer { actions.append(.stopTimer(stopTimer)) }
+        if let done { actions.append(.moveToDone(done)) }
+        forward(Notice(kind: kind, title: title, subtitle: subtitle, body: body, link: link, actions: actions,
+                       reply: operatorNotice == nil ? reply : nil))
         guard available else { return }
         let content = UNMutableNotificationContent()
         content.title = title

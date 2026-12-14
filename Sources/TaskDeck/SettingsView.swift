@@ -218,6 +218,7 @@ private struct ChannelSection: View {
     @Binding var settings: ChannelSettings
     @State private var user = ""
     @State private var token = ""
+    @State private var botToken = ""
     @State private var testing = false
     @State private var result: (ok: Bool, text: String)?
 
@@ -231,6 +232,9 @@ private struct ChannelSection: View {
                     .onChange(of: token) { _, value in Keychain.set(value.trimmingCharacters(in: .whitespaces), account: PushoverChannel.tokenAccount) }
                 Text("Install the Pushover app on the phone and sign in to the same account. Both keys are stored in the macOS Keychain, not in the data file.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if channel.id == TelegramChannel.id {
+                TelegramSetup(token: $botToken)
             }
             if settings.enabled {
                 ForEach(Notice.Kind.choosable) { kind in
@@ -271,12 +275,16 @@ private struct ChannelSection: View {
                 user = Keychain.get(account: PushoverChannel.userAccount) ?? ""
                 token = Keychain.get(account: PushoverChannel.tokenAccount) ?? ""
             }
+            if channel.id == TelegramChannel.id { botToken = TelegramChannel.token ?? "" }
         }
     }
 
     /// From the fields as typed: the Keychain is written in `onChange`, after the view has already
     /// been redrawn for the keystroke, so asking it here would lag one keystroke behind.
     private var configured: Bool {
+        if channel.id == TelegramChannel.id {
+            return !botToken.trimmingCharacters(in: .whitespaces).isEmpty && TelegramBot.shared.chat != nil
+        }
         guard channel.id == PushoverChannel.id else { return channel.isConfigured }
         return !user.trimmingCharacters(in: .whitespaces).isEmpty && !token.trimmingCharacters(in: .whitespaces).isEmpty
     }
@@ -291,6 +299,44 @@ private struct ChannelSection: View {
         } catch {
             result = (false, error.localizedDescription)
         }
+    }
+}
+
+/// The bot's token and the chat it talks to. The chat is connected by sending the bot a code
+/// shown here, so a stranger who finds the bot cannot connect theirs.
+private struct TelegramSetup: View {
+    @Binding var token: String
+    private var bot: TelegramBot { TelegramBot.shared }
+
+    var body: some View {
+        SecureField("Bot token", text: $token, prompt: Text("From @BotFather in Telegram, after /newbot"))
+            .onChange(of: token) { _, value in bot.setToken(value) }
+        LabeledContent("Chat") {
+            if bot.chat != nil {
+                HStack {
+                    Text(bot.isGroup ? "A group" : "Private chat").foregroundStyle(.secondary)
+                    Button("Disconnect") { bot.disconnect() }
+                }
+            } else if let chat = bot.pairingLink(group: false), let group = bot.pairingLink(group: true) {
+                HStack {
+                    Link("Private Chat", destination: chat)
+                    Link("Add to a Group", destination: group)
+                    Button("Cancel") { bot.cancelPairing() }
+                }
+            } else {
+                Button("Connect…") { Task { await bot.startPairing() } }
+                    .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        if bot.chat == nil, let code = bot.pairingCode, let until = bot.pairingUntil {
+            Text("Open a link on the phone. Private Chat opens the bot: press Start. Add to a Group lets you pick a group, or make one, and adds the bot there; for both Macs in one group, connect each Mac's bot to the same group. Or send the bot /start \(code). The code works until \(until.formatted(date: .omitted, time: .shortened)).")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if let problem = bot.problem {
+            Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+        }
+        Text("Make a bot with @BotFather (/newbot), paste its token, then connect the chat. Reply to a session's notification to answer it, press a notification's buttons, or send /waiting; nothing else sent to the bot is acted on, and in a group only what you send counts. Each Mac needs a bot of its own: two Macs cannot read one bot, but both bots can be in one group, and a reply goes to the Mac whose message it answers. In a group, /waiting@ with the bot's name asks one Mac. Leave the bot's group privacy on in @BotFather, as it starts. Notices about shared things (reminders, pull requests, assigned tickets) come from the Mac you used last, so set up each Mac you want to hear from. The token is kept in this Mac's Keychain and is never shared with your other Macs.")
+            .font(.caption).foregroundStyle(.secondary)
     }
 }
 

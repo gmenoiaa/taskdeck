@@ -38,6 +38,7 @@ final class AppStore {
         didSet {
             Notifier.sound = notify.sound
             Notifier.channelSettings = notify.channels
+            TelegramBot.shared.apply()
         }
     }
     /// What each session was doing at the last look, to notice when it stops or its pull request closes.
@@ -342,6 +343,8 @@ final class AppStore {
         Notifier.onOperator = { [weak self] action, notice, text in self?.answerOperatorNotice(action, notice, text: text) }
         Notifier.onOperatorChoice = { [weak self] choice, question, notice in self?.pickOperatorChoice(choice, question: question, notice) }
         Notifier.onReminder = { [weak self] task, id, snooze in self?.answerReminder(task: task, id: id, snooze: snooze) }
+        TelegramBot.shared.store = self
+        TelegramBot.shared.apply()
         Runners.openRemote = { [weak self] session in await self?.openRemote(session) }
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in

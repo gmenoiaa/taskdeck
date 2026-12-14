@@ -358,8 +358,23 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
 - Every notification goes through `Notifier.send(kind:…)`: a banner on this Mac, and the same text
   to each `NotificationChannel` (`NotificationChannels.swift`) that is on and takes that kind
   (`NotificationSettings.channels`). A new service is one type in `Notifier.channels`; its keys go
-  in the Keychain, and its settings text says what leaves the Mac. Buttons (Snooze, Start Timer)
-  exist only on the Mac banner.
+  in the Keychain, and its settings text says what leaves the Mac. A channel gets the banner's
+  buttons as `Notice.actions` and its Reply field as `Notice.reply`; one that answers back hands
+  them to `Notice.Action.perform` and `AppStore.reply`, never to anything else.
+- Telegram (`Telegram.swift`) is the one channel that answers back. Each Mac has a bot of its own
+  (token in the Keychain, `telegram-token`, never in `KeyShare.appAccounts`: two Macs cannot read
+  one bot) and reads it with long polls, as a client. A chat is connected only by sending the bot
+  the code the settings show (`/start <code>`, ten minutes): a private chat, or a group the
+  `startgroup` link adds the bot to, so both Macs' bots can share one group. The chat and the
+  user who sent the code are saved (`telegram-chat`, `telegram-user`), and only that user, in
+  that chat, is listened to. It takes a reply to one of its own messages that names a session, a
+  press of a message's button (once), and `/waiting`; in a group a command for another bot, a
+  reply to another bot and plain talk are ignored, and elsewhere other text gets the help and
+  does nothing (`TelegramInbox.command`, `TelegramTests`). A group that becomes a supergroup is
+  followed to its new id. A reply
+  older than 15 minutes is not sent. What each message offers is in `UserDefaults`
+  (`telegramSent`), this Mac only. Never add a command that runs anything or that the Mac's
+  banners and bell do not already offer.
 - With sync on, notices about shared data (reminders, standups, assigned issues, unlogged time,
   pull request news and the status polling behind it) come from one Mac only, `leadMac`
   (`Hosts.swift`): the Mac the user sat down at most recently (`HostState.presentSince`), else the
