@@ -1180,6 +1180,8 @@ struct AppCommands: Commands {
             Button("Show Archive") { board?.showArchive() }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(board == nil)
+            Button("Clean Up Worktrees…") { openWindow(id: "cleanup") }
+                .disabled(!Runners.anyAvailable)
             Divider()
             Button("Start Operator") { Task { await store.startOperator() } }
                 .disabled(!BoardAccess.enabled || store.operatorRunning || store.operatorStarting)
