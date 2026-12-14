@@ -316,7 +316,9 @@ private struct OperatorNoticeRow: View {
                     if notice.link != nil {
                         Button(notice.notice == .escalate ? "Open Ticket" : "Open Pull Request") { act(.openLink) }.tint(nil)
                     }
-                    if notice.session != nil { Button("Open Session") { act(.openSession) }.tint(nil) }
+                    if notice.session != nil || store.noticeSession(of: notice.task) != nil {
+                        Button("Open Session") { act(.openSession) }.tint(nil)
+                    }
                 }
             }
         }

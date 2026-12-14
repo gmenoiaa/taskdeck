@@ -122,8 +122,11 @@ final class OperatorActionTests: XCTestCase {
         XCTAssertEqual(B.actions(.mergeable, task: true, link: true), [.openLink, .openTask, .reply])
         XCTAssertEqual(B.actions(.failed, task: true, link: false), [.openTask, .reply])
         XCTAssertEqual(B.actions(.answered, task: true, link: false), [.openSession, .reply, .stopAnswering])
-        // One category per combination, each named apart.
-        XCTAssertEqual(Set(B.categories.map(\.identifier)).count, Notifier.OperatorNotice.allCases.count * 4)
+        XCTAssertEqual(B.actions(.escalate, task: true, link: true, session: true), [.reply, .openSession, .openTask, .openOperator])
+        XCTAssertEqual(B.actions(.mergeable, task: true, link: true, session: true), [.openLink, .openSession, .openTask, .reply])
+        XCTAssertNotEqual(B.category(.escalate, task: true, link: true, session: true), B.category(.escalate, task: true, link: true))
+        // One category per combination, each named apart; an answer always has its session.
+        XCTAssertEqual(Set(B.categories.map(\.identifier)).count, (Notifier.OperatorNotice.allCases.count - 1) * 8 + 4)
     }
 
     func testTheRunbookSaysWhatTheUserSays() {

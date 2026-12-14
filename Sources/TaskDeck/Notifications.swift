@@ -627,18 +627,19 @@ enum Notifier {
 
         /// The buttons, the first one shown on the banner and the others under Options. Open Task
         /// only with a task and Open Pull Request only with a link, so no button does nothing.
-        static func actions(_ kind: OperatorNotice, task: Bool, link: Bool) -> [OperatorAction] {
+        /// `session`: the notice names a session of this Mac, the task's that the news is about.
+        static func actions(_ kind: OperatorNotice, task: Bool, link: Bool, session: Bool = false) -> [OperatorAction] {
             let all: [OperatorAction]
             switch kind {
-            case .escalate: all = [.reply, .openTask, .openOperator]
-            case .mergeable, .failed: all = [.openLink, .openTask, .reply]
-            case .answered: all = [.openSession, .reply, .stopAnswering]
+            case .escalate: all = [.reply, .openSession, .openTask, .openOperator]
+            case .mergeable, .failed: all = [.openLink, .openSession, .openTask, .reply]
+            case .answered: return [.openSession, .reply, .stopAnswering]
             }
-            return all.filter { ($0 != .openTask || task) && ($0 != .openLink || link) }
+            return all.filter { ($0 != .openTask || task) && ($0 != .openLink || link) && ($0 != .openSession || session) }
         }
 
-        static func category(_ kind: OperatorNotice, task: Bool, link: Bool) -> String {
-            "operator-\(kind.rawValue)\(task ? "-task" : "")\(link ? "-link" : "")"
+        static func category(_ kind: OperatorNotice, task: Bool, link: Bool, session: Bool = false) -> String {
+            "operator-\(kind.rawValue)\(task ? "-task" : "")\(link ? "-link" : "")\(session && kind != .answered ? "-session" : "")"
         }
 
         static let choicePrefix = "operator-choice-"
@@ -648,21 +649,26 @@ enum Notifier {
 
         /// The operator's own answers first, then the notice's usual buttons. Named by time, so
         /// the oldest are the first to go.
-        static func choiceCategory(_ kind: OperatorNotice, choices: [String], task: Bool, link: Bool) -> UNNotificationCategory {
+        static func choiceCategory(_ kind: OperatorNotice, choices: [String], task: Bool, link: Bool,
+                                   session: Bool = false) -> UNNotificationCategory {
             let picks = choices.enumerated().map { index, choice in
                 UNNotificationAction(identifier: choiceAction(index), title: choice, options: [])
             }
             let stamp = String(format: "%015.3f", Date().timeIntervalSince1970)
             return UNNotificationCategory(identifier: choicePrefix + stamp + "-" + UUID().uuidString.prefix(8),
-                                          actions: picks + actions(kind, task: task, link: link).map(\.action), intentIdentifiers: [])
+                                          actions: picks + actions(kind, task: task, link: link, session: session).map(\.action),
+                                          intentIdentifiers: [])
         }
 
         static var categories: [UNNotificationCategory] {
             OperatorNotice.allCases.flatMap { kind in
                 [false, true].flatMap { task in
-                    [false, true].map { link in
-                        UNNotificationCategory(identifier: category(kind, task: task, link: link),
-                                               actions: actions(kind, task: task, link: link).map(\.action), intentIdentifiers: [])
+                    [false, true].flatMap { link in
+                        [false, true].map { session in
+                            UNNotificationCategory(identifier: category(kind, task: task, link: link, session: session),
+                                                   actions: actions(kind, task: task, link: link, session: session).map(\.action),
+                                                   intentIdentifiers: [])
+                        }
                     }
                 }
             }
@@ -764,14 +770,16 @@ enum Notifier {
         }
         var choiceCategory: UNNotificationCategory?
         if let operatorNotice {
-            content.categoryIdentifier = OperatorButtons.category(operatorNotice, task: task != nil, link: link != nil)
+            content.categoryIdentifier = OperatorButtons.category(operatorNotice, task: task != nil, link: link != nil,
+                                                                  session: session != nil)
             info["operatorNotice"] = operatorNotice.rawValue
             if let task { info["operatorTask"] = task.uuidString }
             if let space { info["operatorSpace"] = space.uuidString }
             if let operatorRecord { info["operatorRecord"] = operatorRecord.uuidString }
             if !choices.isEmpty {
                 // A notice's own answers need a category of their own, made for it.
-                let category = OperatorButtons.choiceCategory(operatorNotice, choices: choices, task: task != nil, link: link != nil)
+                let category = OperatorButtons.choiceCategory(operatorNotice, choices: choices, task: task != nil, link: link != nil,
+                                                              session: session != nil)
                 content.categoryIdentifier = category.identifier
                 info["operatorChoices"] = choices
                 info["operatorQuestion"] = String(content.body.prefix(300))
