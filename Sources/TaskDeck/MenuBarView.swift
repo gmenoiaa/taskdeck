@@ -76,8 +76,6 @@ struct MenuBarView: View {
                     Spacer(minLength: 4)
                     Button(store.currentStandup(item.space, now: store.now) == nil ? "Write update" : "Open update") {
                         store.openStandup = item.space.id
-                        openWindow(id: "main")
-                        NSApp.activate(ignoringOtherApps: true)
                     }
                     .controlSize(.small)
                 }
@@ -114,7 +112,7 @@ struct MenuBarView: View {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                // The sheet belongs to the main window, so this asks the window for it, like a standup.
+                // The sheet belongs to the main window, so this asks the window for it.
                 if Runners.anyAvailable {
                     Button("Review PR…") {
                         store.openReview = ""

@@ -34,6 +34,17 @@ struct TaskDeckApp: App {
         }
         .menuBarExtraStyle(.window)
 
+        // One window per space: asking again for a space's standup brings its window forward.
+        WindowGroup("Standup", id: "standup", for: UUID.self) { $spaceId in
+            if let spaceId {
+                StandupView(spaceId: spaceId)
+                    .environment(store)
+                    .tint(Theme.accent)
+            }
+        }
+        .defaultSize(width: 620, height: 560)
+        .notReopenedAtLaunch()
+
         Window("Operator Log", id: "operator") {
             OperatorLogView()
                 .environment(store)
@@ -91,15 +102,10 @@ struct MenuBarLabel: View {
                 Image(systemName: "bell.badge.fill")
             }
         }
-        // The label is the one view that always exists, so it opens the main window when a
-        // standup is asked for (a notification click) while the window is closed. With the window
-        // open, the board takes the request first and this sees nothing to do.
-        .onChange(of: store.openStandup) { _, id in
-            guard id != nil else { return }
-            openWindow(id: "main")
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        // The same for a review asked for with the button of a review request's banner.
+        // The label exists with every window closed, so it opens what a notification click asks for.
+        .opensStandups()
+        // A review asked for with the button of a review request's banner is a sheet of the main
+        // window. With the window open, the board takes the request first and this sees nothing to do.
         .onChange(of: store.openReview) { _, link in
             guard link != nil else { return }
             openWindow(id: "main")

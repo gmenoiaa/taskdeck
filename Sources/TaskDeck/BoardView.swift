@@ -40,7 +40,6 @@ struct BoardView: View {
     @State private var reviewLink: String?
     /// A ticket's link pasted on the board, with the new task it is for.
     @State private var pastedTicket: (task: UUID, link: String)?
-    @State private var standup: StandupTarget?
 
     /// Every word typed has to appear somewhere in the task, in any order, ignoring case and accents.
     private func matches(_ task: TaskItem) -> Bool {
@@ -86,16 +85,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         if let filter { return store.project(filter)?.standup?.enabled == true ? filter : nil }
         let spaces = store.standupSpaces
         return spaces.count == 1 ? spaces[0].id : nil
-    }
-
-    /// Opens a space's standup sheet over the overview, and takes the request. The space shown
-    /// stays as it is: the sheet names its space, and "All spaces" lists every standup.
-    private func showStandup(_ id: UUID?) {
-        guard let id else { return }
-        store.openStandup = nil
-        guard store.project(id) != nil else { return }
-        tab = "overview"
-        standup = StandupTarget(id: id)
     }
 
     /// Shows a task asked for from outside the window (a click on its reminder), and takes the request.
@@ -625,11 +614,10 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             // A space deleted since last time falls back to all spaces.
             if let id = UUID(uuidString: savedSpace), store.project(id) != nil { filter = id }
             // Asked for while the window was closed, by the menu bar or a notification.
-            showStandup(store.openStandup)
             showReview(store.openReview)
             showTask(store.openTask)
         }
-        .onChange(of: store.openStandup) { _, id in showStandup(id) }
+        .opensStandups()
         .onChange(of: store.openTask) { _, id in showTask(id) }
         .onChange(of: filter) { _, new in savedSpace = new?.uuidString ?? "" }
         // The window keeps its name for Mission Control and the Window menu; the toolbar has no room for it.
@@ -741,9 +729,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             CodeReviewView(space: filter, link: reviewLink).environment(store)
         }
         .onChange(of: store.openReview) { _, link in showReview(link) }
-        .sheet(item: $standup) { target in
-            StandupView(spaceId: target.id).environment(store)
-        }
     }
 }
 
