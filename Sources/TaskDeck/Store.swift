@@ -89,9 +89,12 @@ final class AppStore {
     var standups: [UUID: StandupNote] = [:]
     /// When each space's standup reminder was last sent, so it comes once a day.
     @ObservationIgnored var standupRemindedAt: [UUID: Date] = [:]
-    /// A space whose standup sheet should open in the main window: set by the menu bar, a command
-    /// or a notification, and cleared by the window once it shows the sheet. Not saved.
+    /// A space whose standup window should open: set by the menu bar, a command, the overview or a
+    /// notification, and cleared once the window is asked for (`StandupOpener`). Not saved.
     var openStandup: UUID?
+    /// How often each space's standup was asked for, so a window already open knows it was asked
+    /// for again and can move on to the next meeting. Not saved.
+    var standupRequests: [UUID: Int] = [:]
     /// A task the main window should show: set by a click on its reminder, and cleared by the
     /// window once it shows the task. Not saved.
     var openTask: UUID?

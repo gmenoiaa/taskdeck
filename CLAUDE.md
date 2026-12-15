@@ -216,6 +216,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   ten seconds; a new rule is one more pref and one more case in `KeepAwake.reason`. It never keeps
   the display on, and a closed lid still sleeps.
 - `swift test` runs the tests in `Tests/TaskDeckTests`.
+- A space's standup opens in a window of its own (`StandupView`, one per space), so the board
+  stays usable. Everything opens it by setting `store.openStandup`; `StandupOpener`, on the main
+  window and on the menu bar's label, takes the request. The text saves itself a second after an
+  edit. The window can outlive its meeting: an edit made after it keeps the note's old date, or it
+  would pass for the next meeting's update, and asking for the standup again starts the next one.
 - Every saved task opens in the details sheet (`IssueDetailView`), with or without a ticket. One
   with no ticket to fetch (`isLocal`) shows its own description (`TaskItem.draft`) in the
   ticket's place and has no Comments tab; its sessions, pull requests, time and notes are the
