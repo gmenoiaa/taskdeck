@@ -31,28 +31,41 @@ struct OperatorStanding: Equatable {
     }
 }
 
-/// The toolbar button: the operator's state, and a panel to start, open or stop it.
-struct OperatorToolbarButton: View {
+/// The board's status bar: the operator's state, and a panel to start, open or stop it. Nothing
+/// while operator sessions may not use the board.
+struct OperatorStatusView: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(BoardAccess.key) private var boardShared = false
     @State private var showing = false
 
     var body: some View {
-        let standing = OperatorStanding.of(store)
-        Button { showing.toggle() } label: {
-            HStack(spacing: 3) {
-                Image(systemName: standing.icon)
-                if store.operatorState.session != nil {
-                    Circle().fill(standing.color).frame(width: 6, height: 6)
+        if boardShared {
+            let standing = OperatorStanding.of(store)
+            let running = store.operatorState.session != nil
+            Button { showing.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: standing.icon)
+                    if running { Circle().fill(standing.color).frame(width: 6, height: 6) }
+                    Text(verbatim: title(standing, running: running)).lineLimit(1)
                 }
-                if !store.operatorState.suggestions.isEmpty {
-                    Text("\(store.operatorState.suggestions.count)").monospacedDigit()
-                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Operator: \(standing.text)")
+            .accessibilityLabel("Operator: \(standing.text)")
+            .popover(isPresented: $showing, arrowEdge: .top) {
+                // The status bar's smaller font would reach into the panel.
+                OperatorPanel().environment(store).font(.body)
             }
         }
-        .help("Operator: \(standing.text)")
-        .popover(isPresented: $showing, arrowEdge: .bottom) {
-            OperatorPanel().environment(store)
-        }
+    }
+
+    /// Worded only when it is not simply at work: the green dot says that, and the bar is short.
+    private func title(_ standing: OperatorStanding, running: Bool) -> String {
+        let suggested = store.operatorState.suggestions.count
+        return (running && standing.color != .green ? "Operator: \(standing.text)" : "Operator")
+            + (suggested > 0 ? " · \(suggested) suggested" : "")
     }
 }
 

@@ -66,6 +66,13 @@ struct TaskDeckApp: App {
         }
         .defaultSize(width: 640, height: 520)
 
+        Window("Pull Requests", id: "pullRequests") {
+            PullRequestsWindow()
+                .environment(store)
+                .tint(Theme.accent)
+        }
+        .defaultSize(width: 820, height: 620)
+
         Settings {
             SettingsView()
                 .environment(store)

@@ -3,6 +3,7 @@ import AppKit
 
 struct BoardView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
     @State private var filter: UUID?
     /// The space last shown, so the board opens on it again.
     @AppStorage("boardSpace") private var savedSpace = ""
@@ -17,7 +18,6 @@ struct BoardView: View {
     @State private var showPending = false
     @State private var showRunning = false
     @State private var showWaiting = false
-    @AppStorage(BoardAccess.key) private var boardShared = false
     /// The window's tab: "overview" (the first page), "board" or "goals". Remembered between launches.
     @AppStorage("mainTab") private var tab = "overview"
     /// The goal open in the Goals tab, by id.
@@ -433,7 +433,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     }
 
     /// What is worth a glance but not a place in the toolbar: today's time, the time to push, a
-    /// sync that stopped, whether this Mac is kept awake and the other Macs this one is syncing with. The running timer stays in the toolbar, where it is hard to miss.
+    /// sync that stopped, how the operator stands, whether this Mac is kept awake and the other Macs
+    /// this one is syncing with. The running timer stays in the toolbar, where it is hard to miss.
     private var statusBar: some View {
         HStack(spacing: 14) {
             // With "All spaces", a click shows today's time per space.
@@ -465,6 +466,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             }
             Spacer()
             SyncWarningView(compact: true)
+            OperatorStatusView()
             KeepAwakeStatusView()
             ConnectedMacsView()
         }
@@ -680,9 +682,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             // Keeps the search field a pill of its own: without it the buttons that follow share its glass.
             searchGap
             ToolbarItemGroup(placement: .primaryAction) {
-                if boardShared {
-                    OperatorToolbarButton()
-                }
                 let waiting = store.waitingItems.count + store.operatorState.notices.filter(\.open).count
                 Button { showWaiting.toggle() } label: {
                     HStack(spacing: 3) {
@@ -698,6 +697,10 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                     }
                     .environment(store)
                 }
+                Button { openWindow(id: "pullRequests") } label: {
+                    Label("Pull requests", systemImage: "arrow.triangle.pull")
+                }
+                .help("All pull requests and where each stands (⇧⌘P)")
                 // Refresh has no button: it is Tasks → Refresh (⌘R), and runs by itself every 15 minutes.
                 Button { showImport = true } label: {
                     Label("Assigned to me", systemImage: "tray.and.arrow.down")
@@ -1084,6 +1087,8 @@ struct AppCommands: Commands {
             Button("Review a Pull Request…") { board?.reviewPullRequest() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(board == nil || !Runners.anyAvailable)
+            Button("Show Pull Requests") { openWindow(id: "pullRequests") }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Log Pending Time…") { board?.logPending?() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(board?.logPending == nil)

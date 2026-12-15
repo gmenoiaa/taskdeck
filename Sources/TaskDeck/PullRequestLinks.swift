@@ -29,13 +29,7 @@ enum PullRequestLinks {
         guard let best = named.map(\.1).max() else { return nil }
         var top = named.filter { $0.1 == best }.map(\.0)
         if top.count > 1 {
-            let owner = pr.slug.split(separator: "/").first.map(String.init) ?? ""
-            top = top.filter { task in
-                guard let space = spaces.first(where: { $0.id == task.projectId }) else { return false }
-                if space.lists(pr.slug) { return true }
-                guard let org = space.githubOrg, !org.isEmpty else { return false }
-                return org.caseInsensitiveCompare(owner) == .orderedSame
-            }
+            top = top.filter { task in spaces.first { $0.id == task.projectId }?.owns(slug: pr.slug) == true }
         }
         return top.count == 1 ? top[0].id : nil
     }

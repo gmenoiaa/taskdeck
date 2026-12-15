@@ -158,6 +158,9 @@ final class AppStore {
     /// When the accounts were last searched for open pull requests no task lists, since launch.
     @ObservationIgnored private var openPullRequestsSearched = Date.distantPast
     @ObservationIgnored private var searchingOpenPullRequests = false
+    /// The developer's open pull requests on GitHub that no task lists, for the Pull Requests
+    /// window. Never saved: the next search finds them again.
+    var loosePullRequests: [TaskPullRequest] = []
     /// The developer's own GitHub logins, read from gh at most every hour.
     @ObservationIgnored private var githubLogins: (logins: Set<String>, at: Date)?
     @ObservationIgnored var knownRepos: [SessionRepo] = []
@@ -1334,15 +1337,40 @@ final class AppStore {
         var due: [PullRequestQuestion] = []
         for task in tasks where !task.archived {
             for pr in task.pullRequests ?? [] where pr.hidden != true && !due.contains(where: { $0.id == pr.id }) {
-                if let checked = pr.checkedAt {
-                    if pr.state == "merged" { continue }
-                    if pr.state == "closed", !force, now.timeIntervalSince(checked) < 86400 { continue }
-                }
-                if let asked = pullRequestPolled[pr.id], now.timeIntervalSince(asked) < 300 { continue }
-                due.append(question(pr, of: task))
+                if isDue(pr, force: force, now: now) { due.append(question(pr, of: task)) }
             }
         }
         await askGitHub(about: Array(due.prefix(force ? 40 : 5)))
+    }
+
+    private func isDue(_ pr: TaskPullRequest, force: Bool, now: Date) -> Bool {
+        if let checked = pr.checkedAt {
+            if pr.state == "merged" { return false }
+            if pr.state == "closed", !force, now.timeIntervalSince(checked) < 86400 { return false }
+        }
+        if let asked = pullRequestPolled[pr.id], now.timeIntervalSince(asked) < 300 { return false }
+        return true
+    }
+
+    /// The same for the Pull Requests window, which also lists what the round above leaves out:
+    /// the ones no task lists, and the ones of archived tasks, read until they end. By itself
+    /// (`force` is its button) it reads the board's only on the lead Mac, which announces what is
+    /// new in them; the others get the answers by sync.
+    func refreshAllPullRequests(force: Bool) async {
+        if force { pullRequestPolled.removeAll() }
+        await linkOpenPullRequests(force: force)
+        let now = Date()
+        var due: [PullRequestQuestion] = []
+        for task in tasks where task.archived || force || isLead {
+            for pr in task.pullRequestList where !due.contains(where: { $0.id == pr.id }) {
+                if task.archived, pr.state == "closed", pr.checkedAt != nil { continue }
+                if isDue(pr, force: force, now: now) { due.append(question(pr, of: task)) }
+            }
+        }
+        for pr in loosePullRequests where !due.contains(where: { $0.id == pr.id }) && isDue(pr, force: force, now: now) {
+            due.append(PullRequestQuestion(id: pr.id, slug: pr.slug, number: pr.number, account: pr.account))
+        }
+        await askGitHub(about: Array(due.prefix(100)))
     }
 
     /// Searches every GitHub account gh is signed in to for the open pull requests the developer
@@ -1359,14 +1387,23 @@ final class AppStore {
         defer { searchingOpenPullRequests = false }
         openPullRequestsSearched = Date()
         var found: [(pr: GitHub.OpenPullRequest, account: String)] = []
-        for account in await GitHub.accounts() {
+        let accounts = await GitHub.accounts()
+        // None means gh is missing or did not answer, not that there are no pull requests.
+        guard !accounts.isEmpty else { return 0 }
+        var silent: Set<String> = []
+        for account in accounts {
             // An account that did not answer is skipped; the next round asks it again.
-            for pr in await GitHub.openPullRequests(account: account) ?? []
-            where !found.contains(where: { $0.pr.id == pr.id }) {
+            guard let open = await GitHub.openPullRequests(account: account) else { silent.insert(account); continue }
+            for pr in open where !found.contains(where: { $0.pr.id == pr.id }) {
                 found.append((pr, account))
             }
         }
-        return link(found)
+        // By itself only the lead Mac links, or two would add the same one at once; another Mac
+        // gets here for its Pull Requests window.
+        let linked = isLead || force ? link(found) : 0
+        let loose = PullRequestOverview.loose(found: found, known: loosePullRequests, silent: silent, tasks: tasks)
+        if loose != loosePullRequests { loosePullRequests = loose }
+        return linked
     }
 
     /// Adds the pull requests to the tasks they name. One a task already lists is skipped, also
@@ -1448,19 +1485,7 @@ final class AppStore {
             guard let j = tasks[i].pullRequests?.firstIndex(where: { $0.id == id }),
                   let old = tasks[i].pullRequests?[j] else { continue }
             var pr = old
-            pr.title = report.detail.title
-            pr.state = report.detail.state
-            pr.draft = report.detail.draft
-            pr.createdAt = report.detail.createdAt
-            pr.mergedAt = report.detail.mergedAt
-            pr.closedAt = report.detail.closedAt
-            pr.approved = report.feedback.approved
-            pr.changesRequested = report.feedback.changesRequested
-            pr.waiting = report.feedback.waiting.count
-            pr.checks = report.checks
-            pr.conflict = report.conflict
-            pr.headSha = report.headSha
-            pr.checkedAt = Date()
+            pr.take(report)
             if let page = pr.url {
                 pullRequestFeedback[page] = report.feedback
                 pullRequestDetails[page] = report.detail
@@ -1469,6 +1494,8 @@ final class AppStore {
             said = true
             tasks[i].pullRequests?[j] = pr
         }
+        // One no task lists is only shown, so nothing is announced or saved.
+        if let i = loosePullRequests.firstIndex(where: { $0.id == id }) { loosePullRequests[i].take(report) }
         return said
     }
 
