@@ -8,14 +8,6 @@ struct PullRequestsList: View {
     @State private var link = ""
     @State private var refreshing = false
 
-    private static let day: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .none
-        f.doesRelativeDateFormatting = true
-        return f
-    }()
-
     private var task: TaskItem? { store.task(taskId) }
     private var space: Project? { store.project(task?.projectId) }
 
@@ -59,18 +51,7 @@ struct PullRequestsList: View {
                 Text(pr.title ?? "\(pr.slug)#\(pr.number)").font(.callout.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 8)
                 Group {
-                    if let task, store.sessionToAsk(about: pr, task: task) != nil {
-                        let asks = PullRequestAsk.fitting(pr)
-                        if !asks.isEmpty {
-                            Menu("Ask Session") {
-                                ForEach(asks, id: \.self) { ask in
-                                    Button(ask.button) { store.ask(ask, pullRequest: pr.id, task: task.id) }
-                                }
-                            }
-                            .fixedSize()
-                            .help("Sends the pull request's session a message about it, as if typed there.")
-                        }
-                    }
+                    if let task { AskSessionMenu(pr: pr, task: task) }
                     if let page = pr.url {
                         Button("Open") { Browser.open(page, space: space) }
                             .help("Open the pull request in the browser")
@@ -83,33 +64,54 @@ struct PullRequestsList: View {
                     .foregroundStyle(.secondary)
                     .help("Take it off this task's list. Nothing changes on GitHub.")
             }
-            Text(facts(pr)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            if pr.checkedAt != nil, pr.isOpen {
-                HStack(spacing: 6) {
-                    if let review = review(pr) { chip(review.text, review.color) }
-                    if let checks = pr.checks { chip("Checks \(checks)", checks == "failing" ? .red : checks == "passing" ? .green : .secondary) }
-                    if pr.conflict == true { chip("Merge conflict", .red) }
-                }
-            }
+            Text(PullRequestFacts.line(pr, session: session(of: pr))).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            PullRequestChips(pr: pr)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 
+    /// The name of the session it was found in, when the task still lists it.
+    private func session(of pr: TaskPullRequest) -> String? {
+        guard let task, let worktree = pr.worktreeId else { return nil }
+        return store.sessions(of: task).first { $0.worktreeId == worktree }?.name
+    }
+
+    private func add() {
+        if store.addPullRequest(link: link, to: taskId) { link = "" }
+    }
+
+    private func refresh() {
+        refreshing = true
+        Task {
+            await store.refreshPullRequestStatuses(force: true)
+            refreshing = false
+        }
+    }
+}
+
+/// The line under a pull request's title.
+enum PullRequestFacts {
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .none
+        f.doesRelativeDateFormatting = true
+        return f
+    }()
+
     /// Repository, dates, which session, and how old the answer is.
-    private func facts(_ pr: TaskPullRequest) -> String {
+    static func line(_ pr: TaskPullRequest, session: String? = nil) -> String {
         var parts = [pr.slug]
         if let merged = pr.mergedAt {
-            parts.append("merged \(Self.day.string(from: merged))")
+            parts.append("merged \(day.string(from: merged))")
         } else if pr.state == "closed", let closed = pr.closedAt {
-            parts.append("closed \(Self.day.string(from: closed))")
+            parts.append("closed \(day.string(from: closed))")
         } else if let opened = pr.createdAt {
-            parts.append("opened \(Self.day.string(from: opened))")
+            parts.append("opened \(day.string(from: opened))")
         }
-        if let task, let session = store.sessions(of: task).first(where: { $0.worktreeId != nil && $0.worktreeId == pr.worktreeId }) {
-            parts.append("from \(session.name)")
-        }
+        if let session { parts.append("from \(session)") }
         if let checked = pr.checkedAt {
             // Under a minute the relative style says "in 0 sec".
             if pr.isOpen {
@@ -121,8 +123,23 @@ struct PullRequestsList: View {
         }
         return parts.joined(separator: " · ")
     }
+}
 
-    private func review(_ pr: TaskPullRequest) -> (text: String, color: Color)? {
+/// What an open pull request's reviews, checks and base branch say, once GitHub answered.
+struct PullRequestChips: View {
+    let pr: TaskPullRequest
+
+    var body: some View {
+        if pr.checkedAt != nil, pr.isOpen {
+            HStack(spacing: 6) {
+                if let review { chip(review.text, review.color) }
+                if let checks = pr.checks { chip("Checks \(checks)", checks == "failing" ? .red : checks == "passing" ? .green : .secondary) }
+                if pr.conflict == true { chip("Merge conflict", .red) }
+            }
+        }
+    }
+
+    private var review: (text: String, color: Color)? {
         let waiting = pr.waiting ?? 0
         if pr.changesRequested == true {
             return (waiting > 0 ? "Changes requested" : "Changes requested, answered", waiting > 0 ? .orange : .secondary)
@@ -138,16 +155,24 @@ struct PullRequestsList: View {
             .foregroundStyle(color)
             .background(color.opacity(0.15), in: Capsule())
     }
+}
 
-    private func add() {
-        if store.addPullRequest(link: link, to: taskId) { link = "" }
-    }
+/// What the pull request's session can be asked to do about it; nothing when no session can be.
+struct AskSessionMenu: View {
+    @Environment(AppStore.self) private var store
+    let pr: TaskPullRequest
+    let task: TaskItem
 
-    private func refresh() {
-        refreshing = true
-        Task {
-            await store.refreshPullRequestStatuses(force: true)
-            refreshing = false
+    var body: some View {
+        let asks = PullRequestAsk.fitting(pr)
+        if !asks.isEmpty, store.sessionToAsk(about: pr, task: task) != nil {
+            Menu("Ask Session") {
+                ForEach(asks, id: \.self) { ask in
+                    Button(ask.button) { store.ask(ask, pullRequest: pr.id, task: task.id) }
+                }
+            }
+            .fixedSize()
+            .help("Sends the pull request's session a message about it, as if typed there.")
         }
     }
 }

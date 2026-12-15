@@ -3,6 +3,7 @@ import AppKit
 
 struct BoardView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
     @State private var filter: UUID?
     /// The space last shown, so the board opens on it again.
     @AppStorage("boardSpace") private var savedSpace = ""
@@ -698,6 +699,10 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                     }
                     .environment(store)
                 }
+                Button { openWindow(id: "pullRequests") } label: {
+                    Label("Pull requests", systemImage: "arrow.triangle.pull")
+                }
+                .help("All pull requests and where each stands (⇧⌘P)")
                 // Refresh has no button: it is Tasks → Refresh (⌘R), and runs by itself every 15 minutes.
                 Button { showImport = true } label: {
                     Label("Assigned to me", systemImage: "tray.and.arrow.down")
@@ -1084,6 +1089,8 @@ struct AppCommands: Commands {
             Button("Review a Pull Request…") { board?.reviewPullRequest() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(board == nil || !Runners.anyAvailable)
+            Button("Show Pull Requests") { openWindow(id: "pullRequests") }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Log Pending Time…") { board?.logPending?() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(board?.logPending == nil)

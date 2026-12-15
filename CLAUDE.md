@@ -241,6 +241,12 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   opens (`readPullRequest`, which saves and announces like any other read). The menu bar's window
   gives its badges no `task`, so there a click still opens GitHub. Check names come from
   `GitHub.CheckRuns`, the one place that decides what a check counts as.
+- The Pull Requests window (`PullRequestsWindow.swift`, ⇧⌘P) lists each pull request once
+  (`PullRequestOverview.entries`): the tasks', archived ones too, and the developer's open ones no
+  task lists (`AppStore.loosePullRequests`, never saved or announced), by `PullRequestGroup`. While it is open
+  `refreshAllPullRequests` reads them every five minutes; by itself it reads the board's and links
+  new ones only on the lead Mac, which announces what is new. Its rows and the task's PRs tab share
+  `PullRequestFacts`, `PullRequestChips` and `AskSessionMenu`.
 - `store.now` changes every second. On the board it is read only in small views of their own
   (`StretchClock`, `TaskTotal`, `TodayTotal`, `RunningTimerLabel`), never in `BoardView` or
   `TaskCard`: a card redrawn each second builds its right-click menu again, which closes the
