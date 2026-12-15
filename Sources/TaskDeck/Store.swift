@@ -1393,11 +1393,13 @@ final class AppStore {
     }
 
     /// Reads the pull requests from GitHub, a few at a time, and keeps and announces what they say.
-    private func askGitHub(about due: [PullRequestQuestion]) async {
-        guard !due.isEmpty else { return }
+    /// Returns the answers by pull request; one GitHub did not answer about is missing.
+    @discardableResult
+    private func askGitHub(about due: [PullRequestQuestion]) async -> [String: GitHub.PullRequestReport] {
+        guard !due.isEmpty else { return [:] }
         // One at a time; a round under way is over in a few seconds.
         for _ in 0..<100 where pollingPullRequests { try? await Task.sleep(for: .milliseconds(100)) }
-        guard !pollingPullRequests else { return }
+        guard !pollingPullRequests else { return [:] }
         pollingPullRequests = true
         defer { pollingPullRequests = false }
         if Date().timeIntervalSince(githubLogins?.at ?? .distantPast) > 3600 {
@@ -1406,6 +1408,7 @@ final class AppStore {
         let mine = githubLogins?.logins ?? []
         for item in due { pullRequestPolled[item.id] = Date() }
         var changed = false
+        var reports: [String: GitHub.PullRequestReport] = [:]
         await withTaskGroup(of: (String, GitHub.PullRequestReport?).self) { group in
             var next = 0
             func add() {
@@ -1419,11 +1422,22 @@ final class AppStore {
             for _ in 0..<Self.spaceRefreshWidth { add() }
             for await (id, report) in group {
                 // A failed question keeps what was known.
-                if let report, received(report, for: id) { changed = true }
+                if let report {
+                    reports[id] = report
+                    if received(report, for: id) { changed = true }
+                }
                 add()
             }
         }
         if changed { save() }
+        return reports
+    }
+
+    /// Asks GitHub about one of a task's pull requests now, however recently it was read: the
+    /// user is looking at it (`PullRequestPopover`). Nil when GitHub did not answer.
+    func readPullRequest(_ id: String, of taskId: UUID) async -> GitHub.PullRequestReport? {
+        guard let task = task(taskId), let pr = task.pullRequestList.first(where: { $0.id == id }) else { return nil }
+        return await askGitHub(about: [question(pr, of: task)])[id]
     }
 
     /// Keeps GitHub's answer on every task that lists the pull request, and announces what is new

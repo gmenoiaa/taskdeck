@@ -236,6 +236,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   chip ("+2 merged") that opens the PRs tab (`TaskItem.cardPullRequests`, `PullRequestBadges`).
   Where one must stand for the task (menu bar, "Open pull request"), it is the newest open one,
   else the newest (`headlinePullRequest`): a merged one never hides one that still waits.
+- A click on a pull request's badge, on a card or in the Overview, opens `PullRequestPopover`: how
+  it stands from what is saved (`PullRequestStanding`), then again from GitHub, asked each time it
+  opens (`readPullRequest`, which saves and announces like any other read). The menu bar's window
+  gives its badges no `task`, so there a click still opens GitHub. Check names come from
+  `GitHub.CheckRuns`, the one place that decides what a check counts as.
 - `store.now` changes every second. On the board it is read only in small views of their own
   (`StretchClock`, `TaskTotal`, `TodayTotal`, `RunningTimerLabel`), never in `BoardView` or
   `TaskCard`: a card redrawn each second builds its right-click menu again, which closes the

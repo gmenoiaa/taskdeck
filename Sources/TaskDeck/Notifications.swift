@@ -403,11 +403,7 @@ extension AppStore {
         case .approved: title = "Pull request #\(feedback.number) approved"
         case .comment: title = "New comment on #\(feedback.number)"
         }
-        // HTML comments are what review apps hide their markers in; the rest is read as plain text.
-        let text = lead.body.replacingOccurrences(of: "(?s)<!--.*?-->", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\\*\\*|__|`|(?m)^#+\\s*", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
+        let text = lead.plain
         var body = text.isEmpty ? lead.author : "\(lead.author): \(text.count > 200 ? String(text.prefix(199)) + "…" : text)"
         if fresh.count > 1 { body += " (and \(fresh.count - 1) more)" }
         guard let pr else {

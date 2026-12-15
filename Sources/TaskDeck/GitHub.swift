@@ -44,6 +44,15 @@ enum GitHub {
             let author: String
             let body: String
             let at: Date
+
+            /// The text on one line without Markdown's signs, for a banner or a popover. HTML
+            /// comments are what review apps hide their markers in.
+            var plain: String {
+                body.replacingOccurrences(of: "(?s)<!--.*?-->", with: "", options: .regularExpression)
+                    .replacingOccurrences(of: "\\*\\*|__|`|(?m)^#+\\s*", with: "", options: .regularExpression)
+                    .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces)
+            }
         }
         let number: Int
         /// "open", "merged" or "closed".
@@ -72,10 +81,56 @@ enum GitHub {
     struct PullRequestReport: Hashable {
         let detail: PullRequestDetail
         let feedback: PullRequestFeedback
-        /// "passing", "failing" or "pending"; nil when the last commit has no checks.
-        let checks: String?
+        let runs: CheckRuns
         let conflict: Bool
         let headSha: String?
+        /// "passing", "failing" or "pending"; nil when the last commit has no checks.
+        var checks: String? { runs.state }
+    }
+
+    /// The last commit's checks, counted from the checks themselves. GitHub's own summary says
+    /// "failure" for a gate that waits for somebody's approval, also while the tests still run.
+    struct CheckRuns: Hashable {
+        /// Names, each once: a check run again is listed twice.
+        private(set) var failed: [String] = []
+        /// Still running, or waiting for a person.
+        private(set) var unfinished: [String] = []
+        private(set) var passed: [String] = []
+        /// "passing", "failing" or "pending"; nil when there are no checks.
+        let state: String?
+
+        /// From the GraphQL `statusCheckRollup` contexts.
+        init(_ nodes: [[String: Any]]) {
+            for node in nodes {
+                if node["__typename"] as? String == "CheckRun" {
+                    let name = node["name"] as? String ?? "check"
+                    guard node["status"] as? String == "COMPLETED" else { unfinished.append(name); continue }
+                    switch node["conclusion"] as? String {
+                    case "FAILURE", "TIMED_OUT", "STARTUP_FAILURE": failed.append(name)
+                    // Waiting for a person, not failed.
+                    case "ACTION_REQUIRED": unfinished.append(name)
+                    case "SUCCESS", "NEUTRAL": passed.append(name)
+                    // Skipped; and cancelled, which is usually a run a newer one replaced.
+                    default: break
+                    }
+                } else {
+                    let name = node["context"] as? String ?? "status"
+                    switch node["state"] as? String {
+                    case "FAILURE", "ERROR": failed.append(name)
+                    case "PENDING", "EXPECTED": unfinished.append(name)
+                    default: passed.append(name)
+                    }
+                }
+            }
+            state = nodes.isEmpty ? nil : !failed.isEmpty ? "failing" : !unfinished.isEmpty ? "pending" : "passing"
+            func once(_ names: [String], not others: [String] = []) -> [String] {
+                var seen = Set(others)
+                return names.filter { seen.insert($0).inserted }
+            }
+            failed = once(failed)
+            unfinished = once(unfinished, not: failed)
+            passed = once(passed, not: failed + unfinished)
+        }
     }
 
     // MARK: Repositories
@@ -294,7 +349,7 @@ enum GitHub {
       number state reviewDecision author { login }
       title body isDraft createdAt mergedAt closedAt mergeable
       commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { nodes {
-        __typename ... on CheckRun { status conclusion } ... on StatusContext { state }
+        __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state }
       } } } } } }
       reviews(last: 50) { nodes { id state body submittedAt author { __typename login } } }
       comments(last: 50) { nodes { id body createdAt author { __typename login } } }
@@ -370,30 +425,8 @@ enum GitHub {
                                        draft: pr["isDraft"] as? Bool ?? false, createdAt: date("createdAt"),
                                        mergedAt: date("mergedAt"), closedAt: date("closedAt"))
         let commit = nodes(pr["commits"]).last?["commit"] as? [String: Any]
-        // Counted from the checks themselves. GitHub's own summary says "failure" for a gate
-        // that waits for somebody's approval, also while the tests are still running.
-        var failed = false, unfinished = false
-        let runs = nodes((commit?["statusCheckRollup"] as? [String: Any])?["contexts"])
-        for run in runs {
-            if run["__typename"] as? String == "CheckRun" {
-                if run["status"] as? String != "COMPLETED" { unfinished = true; continue }
-                switch run["conclusion"] as? String {
-                case "FAILURE", "TIMED_OUT", "STARTUP_FAILURE": failed = true
-                // Waiting for a person, not failed.
-                case "ACTION_REQUIRED": unfinished = true
-                // Success, skipped, neutral; and cancelled, which is usually a run a newer one replaced.
-                default: break
-                }
-            } else {
-                switch run["state"] as? String {
-                case "FAILURE", "ERROR": failed = true
-                case "PENDING", "EXPECTED": unfinished = true
-                default: break
-                }
-            }
-        }
-        let checks: String? = runs.isEmpty ? nil : failed ? "failing" : unfinished ? "pending" : "passing"
-        return PullRequestReport(detail: detail, feedback: feedback, checks: checks,
+        let runs = CheckRuns(nodes((commit?["statusCheckRollup"] as? [String: Any])?["contexts"]))
+        return PullRequestReport(detail: detail, feedback: feedback, runs: runs,
                                  conflict: pr["mergeable"] as? String == "CONFLICTING", headSha: commit?["oid"] as? String)
     }
 

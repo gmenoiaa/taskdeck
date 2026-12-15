@@ -479,10 +479,12 @@ struct OverviewView: View {
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 8)
-                    // The same pills as on a board card, and like there they are the links: the pull
-                    // request's opens it, the session's opens it in its runner.
+                    // The same pills as on a board card: the pull request's tells how it stands, the
+                    // session's opens it in its runner. A pull request the task does not list is a link.
                     SessionBadges(session: row.session, status: row.status,
-                                  space: store.project(row.task.projectId), count: 1)
+                                  space: store.project(row.task.projectId), count: 1,
+                                  pullRequests: row.task.pullRequestList.filter { $0.url != nil && $0.url == row.status.prURL },
+                                  task: row.task.id)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
