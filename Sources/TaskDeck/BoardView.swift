@@ -191,6 +191,10 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             Browser.open(link, space: store.project(item.task?.projectId))
             return
         }
+        if item.kind == .reviewRequest, let link = item.link {
+            store.openNoticeLink(link, space: nil)
+            return
+        }
         guard let task = item.task else { return }
         // Opening a reminder is answering it: the task is shown and the reminder is done.
         if item.kind == .reminder {
@@ -360,6 +364,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     private func showReview(_ link: String?) {
         guard let link else { return }
         store.openReview = nil
+        // Asked for from the bell's list, which would stay in front of the sheet.
+        showWaiting = false
         reviewPullRequest(link.isEmpty ? nil : link)
     }
 

@@ -352,12 +352,13 @@ struct CodeReviewView: View {
         guard let pullRequest else { return refill() }
         name = Sessions.worktreeName(ref: "review-\(pullRequest.repoName)-\(pullRequest.number)", title: "")
         if let repo, let owner = store.projects.first(where: { $0.owns(repo) }) { spaceId = owner.id }
+        adoptAccount()
         refill()
     }
 
     private func adoptSpace() {
         claudeHome = project?.claudeHome ?? ""
-        githubAccount = project?.githubAccount ?? ""
+        adoptAccount()
         let chosen = wantedRunner
         agent = store.agent(for: project, runner: chosen).id
         if chosen.id != runnerId {
@@ -369,6 +370,11 @@ struct CodeReviewView: View {
         // The runner and agents of the other Mac, not this one's.
         if isRemote { hostChanged() }
         refill()
+    }
+
+    /// The account the review was asked of, which can read the repository for certain; else the space's.
+    private func adoptAccount() {
+        githubAccount = pullRequest.flatMap { store.reviewRequests.account(for: $0) } ?? project?.githubAccount ?? ""
     }
 
     /// Fills the message from the template, unless the user has edited it.

@@ -395,6 +395,11 @@ private struct NotificationSettingsTab: View {
                     .help("Checked every 15 minutes while the app is open. Tickets you ignored are not reported.")
                 Toggle("Pull request reviewed, commented on, merged or closed, or its checks fail", isOn: $store.notify.pullRequests)
                     .help("For every pull request on a task's list, read from GitHub every five minutes while it is open. Also when it gets a merge conflict. Comments by bots and your own are not reported.")
+                Toggle("Review of a pull request requested from me", isOn: $store.notify.reviewRequests)
+                    .help("Asked of GitHub every five minutes, for every account gh is signed in to. The notification can start a review session. Requests that already stand when this is turned on are not reported, nor pull requests opened by bots.")
+                if store.notify.reviewRequests {
+                    Toggle("Also when it is requested from a team I am in", isOn: $store.notify.reviewRequestsTeams)
+                }
                 Toggle("Agent sessions", isOn: $store.notify.sessions)
                     .help("When an agent stops and it is your turn, when it opens a pull request, and when the agent queue cannot start a task or needs you to pick a repository.")
                 Text("Tickets are checked every 15 minutes while the app is open. Agent sessions: when it is your turn, a pull request opens, or the queue needs you.")
@@ -451,7 +456,7 @@ private struct NotificationSettingsTab: View {
                 if store.notify.badge == .waiting {
                     Toggle("Count tickets assigned to me that are not on the board", isOn: $store.notify.badgeAssigned)
                     Toggle("Count pull requests that need a look", isOn: $store.notify.badgePullRequests)
-                    Text("Always counted: sessions where it is your turn, task reminders that came due, and queued tasks that need a repository or did not start. A pull request needs a look while it is open with a review or comment you have not answered, failed checks or a merge conflict.")
+                    Text("Always counted: sessions where it is your turn, task reminders that came due, and queued tasks that need a repository or did not start. A pull request needs a look while it is open with a review or comment you have not answered, failed checks or a merge conflict, and while your review of it is requested.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

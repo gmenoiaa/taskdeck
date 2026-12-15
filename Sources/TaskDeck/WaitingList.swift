@@ -146,7 +146,7 @@ private struct ReplyField: View {
 }
 
 /// Something waiting for the user: a session's turn, a pull request, a reminder, a task the
-/// queue could not start, a ticket assigned to them.
+/// queue could not start, a ticket assigned to them, a review asked of them.
 private struct WaitingRow: View {
     @Environment(AppStore.self) private var store
     let item: AppStore.WaitingItem
@@ -217,6 +217,13 @@ private struct WaitingRow: View {
                 Button("Add to Board…") { open(item) }
             }
             .tint(nil)
+        case .reviewRequest:
+            RowButtons {
+                if Runners.anyAvailable, let link = item.link {
+                    Button("Start Review…") { store.openReview = link.absoluteString }
+                }
+                Button("Open Pull Request") { open(item) }.tint(nil)
+            }
         }
     }
 
@@ -249,13 +256,14 @@ private struct WaitingRow: View {
         case .repository: return "questionmark.folder"
         case .notStarted: return "exclamationmark.triangle.fill"
         case .assigned: return "tray.and.arrow.down"
+        case .reviewRequest: return "eye"
         case .reminder: return "bell.fill"
         }
     }
 
     private var color: Color {
         switch item.kind {
-        case .yourTurn, .repository, .reminder, .pullRequest: return .orange
+        case .yourTurn, .repository, .reminder, .pullRequest, .reviewRequest: return .orange
         case .notStarted: return .red
         case .assigned: return .secondary
         }
