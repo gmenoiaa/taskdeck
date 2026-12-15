@@ -367,7 +367,7 @@ extension AppStore {
         let task = id.flatMap { self.task($0) }
         guard operatorState.session != nil else {
             Notifier.send(kind: .operator, title: "The operator is not running",
-                          body: "Your answer was not sent. Start the operator from the toolbar, then tell it in its session.", task: task?.id)
+                          body: "Your answer was not sent. Start the operator from the board's status bar, then tell it in its session.", task: task?.id)
             return false
         }
         _ = logOperator(.board, "You told the operator\(task.map { " about “\(Self.label($0))”" } ?? ""): \(words)", task: task?.id)

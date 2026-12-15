@@ -18,7 +18,6 @@ struct BoardView: View {
     @State private var showPending = false
     @State private var showRunning = false
     @State private var showWaiting = false
-    @AppStorage(BoardAccess.key) private var boardShared = false
     /// The window's tab: "overview" (the first page), "board" or "goals". Remembered between launches.
     @AppStorage("mainTab") private var tab = "overview"
     /// The goal open in the Goals tab, by id.
@@ -434,7 +433,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     }
 
     /// What is worth a glance but not a place in the toolbar: today's time, the time to push, a
-    /// sync that stopped, whether this Mac is kept awake and the other Macs this one is syncing with. The running timer stays in the toolbar, where it is hard to miss.
+    /// sync that stopped, how the operator stands, whether this Mac is kept awake and the other Macs
+    /// this one is syncing with. The running timer stays in the toolbar, where it is hard to miss.
     private var statusBar: some View {
         HStack(spacing: 14) {
             // With "All spaces", a click shows today's time per space.
@@ -466,6 +466,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             }
             Spacer()
             SyncWarningView(compact: true)
+            OperatorStatusView()
             KeepAwakeStatusView()
             ConnectedMacsView()
         }
@@ -681,9 +682,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             // Keeps the search field a pill of its own: without it the buttons that follow share its glass.
             searchGap
             ToolbarItemGroup(placement: .primaryAction) {
-                if boardShared {
-                    OperatorToolbarButton()
-                }
                 let waiting = store.waitingItems.count + store.operatorState.notices.filter(\.open).count
                 Button { showWaiting.toggle() } label: {
                     HStack(spacing: 3) {

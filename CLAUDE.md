@@ -141,9 +141,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   own moves: no status question, nothing sent, no timer started. `move` needs the space at
   `OperatorLevel.act`; `suggest` only shows a chip on the card, and the user's Queue is an
   ordinary `move`.
-- The operator is a session like any other, started from the toolbar's steering wheel in the
-  runner and agent chosen in Settings, Agents, Operator (per Mac). It runs in `operator/` beside
-  `data.json` (`OperatorHome.swift`): a local git repository with no remote, holding the runbook
+- The operator is a session like any other, started from the steering wheel in the board's
+  status bar (`OperatorStatusView`), in the runner and agent chosen in Settings, Agents, Operator
+  (per Mac). It runs in `operator/` beside `data.json` (`OperatorHome.swift`): a local git
+  repository with no remote, holding the runbook
   (`CLAUDE.md` and `AGENTS.md`, the same text), `bin/taskdeck` and Claude Code settings that
   allow only that script. The app rewrites and commits it before each start; raise
   `OperatorHome.version` when the runbook changes, and keep every verb in it (`OperatorTests`).
