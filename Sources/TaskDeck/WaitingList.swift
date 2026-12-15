@@ -1,19 +1,23 @@
 import SwiftUI
 
 /// The bell's list: everything waiting for the user and the operator's notices, in one list,
-/// each row with the buttons its banner had. The operator's notices stay after they are
-/// answered, under "Earlier", so a missed banner can still be read.
+/// each row with the actions its banner had, under one button as on the banner. The operator's
+/// notices stay after they are answered or read, under "Earlier notifications", with every other
+/// notification this Mac sent, so a missed banner can still be read.
 struct WaitingList: View {
     @Environment(AppStore.self) private var store
     let open: (AppStore.WaitingItem) -> Void
     @State private var showEarlier = false
+    /// How many earlier ones are drawn: all of them at once would slow the list down.
+    @State private var earlierShown = Self.earlierStep
+    private static let earlierStep = 30
     @State private var height: CGFloat = 0
 
     var body: some View {
         let items = store.waitingItems
         let notices = Array(store.operatorState.notices.reversed())
         let asking = notices.filter(\.open)
-        let earlier = notices.filter { !$0.open }
+        let earlier = EarlierNotice.merged(store.operatorState.notices, store.noticeHistory)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Waiting for you").font(.headline)
@@ -43,8 +47,9 @@ struct WaitingList: View {
                     if !earlier.isEmpty {
                         Button {
                             showEarlier.toggle()
+                            earlierShown = Self.earlierStep
                         } label: {
-                            Label(showEarlier ? "Earlier from the operator" : "Earlier from the operator (\(earlier.count))",
+                            Label("Earlier notifications",
                                   systemImage: showEarlier ? "chevron.down" : "chevron.right")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,9 +58,19 @@ struct WaitingList: View {
                         .buttonStyle(.plain)
                         .padding(.vertical, 6)
                         if showEarlier {
-                            ForEach(earlier) { notice in
-                                OperatorNoticeRow(notice: notice)
-                                if notice.id != earlier.last?.id { Divider() }
+                            let shown = earlier.prefix(earlierShown)
+                            ForEach(shown) { notice in
+                                switch notice {
+                                case .fromOperator(let record): OperatorNoticeRow(notice: record)
+                                case .sent(let sent): SentNoticeRow(notice: sent)
+                                }
+                                if notice.id != shown.last?.id { Divider() }
+                            }
+                            if earlier.count > shown.count {
+                                Button("Show Older") { earlierShown += Self.earlierStep }
+                                    .buttonStyle(.borderless).font(.caption)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
                             }
                         }
                     }
@@ -77,7 +92,7 @@ struct WaitingList: View {
 }
 
 /// The layout every row of the bell's list shares: an icon, the text (a click opens the
-/// thing), its buttons under it, and a cross to take it off the list.
+/// thing), its actions under it, and a cross to take it off the list.
 private struct BellRow<Text_: View, Actions: View>: View {
     let icon: String
     let color: Color
@@ -111,12 +126,70 @@ private struct BellRow<Text_: View, Actions: View>: View {
     }
 }
 
-/// A row's buttons: small, wrapping onto a second line when they do not fit.
-private struct RowButtons<Content: View>: View {
-    @ViewBuilder let content: Content
+/// Something a row offers to do.
+private struct RowAction {
+    let title: String
+    let run: () -> Void
+
+    init(_ title: String, run: @escaping () -> Void) {
+        self.title = title
+        self.run = run
+    }
+}
+
+/// What a row offers, the way a macOS banner shows it: a single action is the button itself,
+/// several go under one "Options" menu, so a row stays the same height whatever it offers.
+/// Each inner list is a section of that menu.
+private struct RowActions: View {
+    private let sections: [[RowAction]]
+
+    init(_ sections: [[RowAction]]) {
+        self.sections = sections.filter { !$0.isEmpty }
+    }
+
     var body: some View {
-        FlowLayout(spacing: 6) { content }
-            .controlSize(.small)
+        let all = sections.flatMap { $0 }
+        if let only = all.first {
+            Group {
+                if all.count == 1 {
+                    Button(action: only.run) { RowPill(title: only.title, opensMenu: false) }
+                } else {
+                    Menu {
+                        ForEach(sections.indices, id: \.self) { section in
+                            if section > 0 { Divider() }
+                            ForEach(sections[section].indices, id: \.self) { index in
+                                Button(sections[section][index].title, action: sections[section][index].run)
+                            }
+                        }
+                    } label: {
+                        RowPill(title: "Options", opensMenu: true)
+                    }
+                    .menuStyle(.button).menuIndicator(.hidden)
+                }
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+}
+
+/// The grey capsule of a banner's button, a little darker under the pointer.
+private struct RowPill: View {
+    let title: String
+    let opensMenu: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title)
+            if opensMenu { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)) }
+        }
+        .font(.callout)
+        .padding(.horizontal, 10).padding(.vertical, 3)
+        .background(Color.primary.opacity(hovering ? 0.14 : 0.08), in: Capsule())
+        .contentShape(Capsule())
+        .onHover { hovering = $0 }
     }
 }
 
@@ -182,48 +255,32 @@ private struct WaitingRow: View {
         }
     }
 
-    @ViewBuilder private var actions: some View {
+    private var actions: RowActions {
         switch item.kind {
         case .yourTurn:
-            RowButtons {
-                Button("Open Session") { open(item) }
-                if canReply { Button("Reply…") { replying = true } }
-            }
-            .tint(nil)
+            return RowActions([canReply ? [RowAction("Reply…") { replying = true }] : [],
+                               [RowAction("Open Session") { open(item) }]])
         case .pullRequest:
-            RowButtons {
-                ForEach(asks, id: \.self) { ask in
-                    Button(ask.button) {
-                        if let task = item.task, let pr = pullRequest { store.ask(ask, pullRequest: pr.id, task: task.id) }
-                    }
+            let asking = asks.map { ask in
+                RowAction(ask.button) {
+                    if let task = item.task, let pr = pullRequest { store.ask(ask, pullRequest: pr.id, task: task.id) }
                 }
-                Button("Open Pull Request") { open(item) }.tint(nil)
             }
+            return RowActions([asking, [RowAction("Open Pull Request") { open(item) }]])
         case .reminder:
-            RowButtons {
-                Button("Open Task") { open(item) }
-                Button("In an Hour") { snooze(.hour) }
-                Button("Tomorrow") { snooze(.tomorrow) }
-            }
-            .tint(nil)
+            return RowActions([[RowAction("In an Hour") { snooze(.hour) }, RowAction("Tomorrow") { snooze(.tomorrow) }],
+                               [RowAction("Open Task") { open(item) }]])
         case .repository, .notStarted:
-            RowButtons {
-                Button("Open Task") { if let task = item.task { store.openTask = task.id } }
-                Button("Show on Board") { open(item) }
-            }
-            .tint(nil)
+            return RowActions([[RowAction("Open Task") { if let task = item.task { store.openTask = task.id } },
+                                RowAction("Show on Board") { open(item) }]])
         case .assigned:
-            RowButtons {
-                Button("Add to Board…") { open(item) }
-            }
-            .tint(nil)
+            return RowActions([[RowAction("Add to Board…") { open(item) }]])
         case .reviewRequest:
-            RowButtons {
-                if Runners.anyAvailable, let link = item.link {
-                    Button("Start Review…") { store.openReview = link.absoluteString }
-                }
-                Button("Open Pull Request") { open(item) }.tint(nil)
+            var review: [RowAction] = []
+            if Runners.anyAvailable, let link = item.link {
+                review.append(RowAction("Start Review…") { store.openReview = link.absoluteString })
             }
+            return RowActions([review, [RowAction("Open Pull Request") { open(item) }]])
         }
     }
 
@@ -298,7 +355,7 @@ private struct OperatorNoticeRow: View {
                     Label("You answered: \(answer)", systemImage: "checkmark.circle")
                         .font(.caption).foregroundStyle(.green).lineLimit(3)
                 } else if notice.dismissed == true {
-                    Text("Cleared without an answer").font(.caption).foregroundStyle(.secondary)
+                    Text("Not answered").font(.caption).foregroundStyle(.secondary)
                 }
             }
         } actions: {
@@ -311,25 +368,32 @@ private struct OperatorNoticeRow: View {
                            },
                            cancel: { replying = false })
             } else {
-                RowButtons {
-                    if notice.answer == nil {
-                        ForEach(notice.choices ?? [], id: \.self) { choice in
-                            Button(choice) {
-                                if let buttons = notice.buttons { store.pickOperatorChoice(choice, question: notice.body, buttons) }
-                            }
-                        }
-                        Button("Reply…") { replying = true }.tint(nil)
-                    }
-                    if notice.task != nil { Button("Open Task") { act(.openTask) }.tint(nil) }
-                    if notice.link != nil {
-                        Button(notice.notice == .escalate ? "Open Ticket" : "Open Pull Request") { act(.openLink) }.tint(nil)
-                    }
-                    if notice.session != nil || store.noticeSession(of: notice.task) != nil {
-                        Button("Open Session") { act(.openSession) }.tint(nil)
-                    }
-                }
+                actions
             }
         }
+    }
+
+    /// In the order of the banner's own Options: its answers, a reply, then what it points at.
+    private var actions: RowActions {
+        var answers: [RowAction] = []
+        var reply: [RowAction] = []
+        if notice.answer == nil {
+            answers = (notice.choices ?? []).map { choice in
+                RowAction(choice) {
+                    if let buttons = notice.buttons { store.pickOperatorChoice(choice, question: notice.body, buttons) }
+                }
+            }
+            reply = [RowAction("Reply to Operator…") { replying = true }]
+        }
+        var opens: [RowAction] = []
+        if notice.session != nil || store.noticeSession(of: notice.task) != nil {
+            opens.append(RowAction("Open Session") { act(.openSession) })
+        }
+        if notice.task != nil { opens.append(RowAction("Open Task") { act(.openTask) }) }
+        if notice.link != nil {
+            opens.append(RowAction(notice.notice == .escalate ? "Open Ticket" : "Open Pull Request") { act(.openLink) })
+        }
+        return RowActions([answers, reply, opens])
     }
 
     private func openIt() {
@@ -349,5 +413,65 @@ private struct OperatorNoticeRow: View {
     private func act(_ action: Notifier.OperatorAction) {
         guard let buttons = notice.buttons else { return }
         store.answerOperatorNotice(action, buttons, text: nil)
+    }
+}
+
+/// A notification this Mac sent, as its banner read. It only opens what it was about: what else
+/// the banner offered may be out of date by now, and is in the list above while it still holds.
+private struct SentNoticeRow: View {
+    @Environment(AppStore.self) private var store
+    let notice: SentNotice
+
+    var body: some View {
+        let opens = self.opens
+        BellRow(icon: icon, color: .secondary, clearHelp: nil, onOpen: { opens.first?.run() }, onClear: {}) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(notice.title).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(notice.at, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                if let subtitle = notice.subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text(notice.body).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+            }
+            .help(notice.body)
+        } actions: {
+            RowActions([opens])
+        }
+    }
+
+    /// What it can still open, what a click on the banner opened first.
+    private var opens: [RowAction] {
+        var all: [RowAction] = []
+        if let space = notice.standup, store.project(space) != nil {
+            all.append(RowAction("Open Standup") { store.openStandup = space })
+        }
+        if let session = store.session(of: notice) {
+            all.append(RowAction("Open Session") { Task { await Runners.reveal(session) } })
+        }
+        if let link = notice.link {
+            let space = notice.task.flatMap { store.task($0) }?.projectId
+            all.append(RowAction("Open Pull Request") { store.openNoticeLink(link, space: space) })
+        }
+        if let id = notice.task, store.task(id) != nil {
+            all.append(RowAction("Open Task") { store.openTask = id })
+        }
+        return all
+    }
+
+    private var icon: String {
+        switch Notice.Kind(rawValue: notice.kind) {
+        case .sessions: return "bubble.left"
+        case .pullRequests: return "arrow.triangle.pull"
+        case .assigned: return "tray.and.arrow.down"
+        case .reminders: return "bell"
+        case .standup: return "person.3"
+        case .time: return "clock"
+        case .operator: return "steeringwheel"
+        case .test, nil: return "bell"
+        }
     }
 }

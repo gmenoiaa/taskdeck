@@ -107,7 +107,7 @@ extension AppStore {
         let button = session == nil ? nil : Notifier.Ask(ask: ask, task: task.id, pullRequest: pr.id)
         let banners = notify.pullRequests
         guard notify.autoAsks(ask), let session, let runner = Runners.of(session) else {
-            if banners { Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, link: pr.url, ask: button, done: done) }
+            if banners { Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, link: pr.url, ask: button, done: done, task: task.id) }
             return
         }
         let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
@@ -127,7 +127,7 @@ extension AppStore {
             }
             guard banners else { return }
             Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: "\(note ?? ask.sent) \(body)",
-                          link: pr.url, ask: note == nil ? nil : button, done: done)
+                          link: pr.url, ask: note == nil ? nil : button, done: done, task: task.id)
         }
     }
 
@@ -138,7 +138,7 @@ extension AppStore {
               let pr = task.pullRequestList.first(where: { $0.id == id }) else { return }
         guard let session = sessionToAsk(about: pr, task: task), let runner = Runners.of(session) else {
             Notifier.send(kind: .sessions, title: "Message not sent", subtitle: label(task),
-                          body: "No session on this Mac can be asked about pull request #\(pr.number).", link: pr.url)
+                          body: "No session on this Mac can be asked about pull request #\(pr.number).", link: pr.url, task: task.id)
             return
         }
         let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
@@ -148,7 +148,7 @@ extension AppStore {
                 await refreshSessionStatuses(force: true)
             } catch {
                 Notifier.send(kind: .sessions, title: "Message not sent", subtitle: label(task),
-                              body: error.localizedDescription, session: session.worktreeId)
+                              body: error.localizedDescription, session: session.worktreeId, task: task.id)
             }
         }
     }

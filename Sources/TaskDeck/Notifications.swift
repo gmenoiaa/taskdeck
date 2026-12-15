@@ -257,9 +257,10 @@ extension AppStore {
                     let reply = canReply(to: session_, status: status) ? id : nil
                     if let summary = status.summary {
                         Notifier.send(kind: .sessions, title: title, subtitle: label(task), body: summary, session: session, link: link,
-                                      reply: reply)
+                                      reply: reply, task: task.id)
                     } else {
-                        Notifier.send(kind: .sessions, title: title, body: label(task), session: session, link: link, reply: reply)
+                        Notifier.send(kind: .sessions, title: title, body: label(task), session: session, link: link, reply: reply,
+                                      task: task.id)
                     }
                 case .working, .monitoring, .gone, .prMerged, .prClosed:
                     break
@@ -332,7 +333,7 @@ extension AppStore {
             } catch {
                 if let report { return report(error) }
                 Notifier.send(kind: .sessions, title: "Reply not sent", subtitle: label(task),
-                              body: error.localizedDescription, session: worktree)
+                              body: error.localizedDescription, session: worktree, task: task.id)
             }
         }
     }
@@ -368,7 +369,7 @@ extension AppStore {
                                     done: last ? task.id : nil)
                 } else if tell {
                     Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) closed without merging",
-                                  body: label(task), link: pr.url)
+                                  body: label(task), link: pr.url, task: task.id)
                 }
             }
         } else {
@@ -410,7 +411,7 @@ extension AppStore {
         var body = text.isEmpty ? lead.author : "\(lead.author): \(text.count > 200 ? String(text.prefix(199)) + "…" : text)"
         if fresh.count > 1 { body += " (and \(fresh.count - 1) more)" }
         guard let pr else {
-            if notify.pullRequests { Notifier.send(kind: .pullRequests, title: title, subtitle: label(task), body: body, link: page) }
+            if notify.pullRequests { Notifier.send(kind: .pullRequests, title: title, subtitle: label(task), body: body, link: page, task: task.id) }
             return
         }
         // Approvals alone are their own news: there is nothing to read and fix.
@@ -558,6 +559,8 @@ enum Notifier {
 
     /// Set by the store from `NotificationSettings.sound`.
     static var sound = ""
+    /// Set by the store: a notification was sent, to keep in the history.
+    @MainActor static var onSent: ((SentNotice) -> Void)?
     /// Set by the store from `NotificationSettings.channels`.
     static var channelSettings: [String: ChannelSettings] = [:]
 
@@ -750,7 +753,8 @@ enum Notifier {
     /// session; with `reply` (a worktree id), a text field whose text goes to that session; with
     /// `stopTimer`, the button that stops the task's timer, with `done`, the one that moves it to Done, and with `review` (a pull
     /// request's link), the one that opens the review sheet on it; with `operatorNotice`, the
-    /// buttons of that operator notice (`OperatorButtons`), about `task` in `space`. A click opens the standup, else the agent session (a worktree id) in Orca,
+    /// buttons of that operator notice (`OperatorButtons`), about `task` in `space`. Any notice about
+    /// a task names it in `task`, unless one of the others does: the history opens it. A click opens the standup, else the agent session (a worktree id) in Orca,
     /// else the link; with none of them it only brings the app forward.
     static func send(kind: Notice.Kind, title: String, subtitle: String? = nil, body: String, startTask: UUID? = nil,
                      since: Date? = nil, standup: UUID? = nil, session: String? = nil, link: URL? = nil,
@@ -770,6 +774,13 @@ enum Notifier {
         if let done { actions.append(.moveToDone(done)) }
         forward(Notice(kind: kind, title: title, subtitle: subtitle, body: body, link: link, actions: actions,
                        reply: operatorNotice == nil ? reply : nil))
+        // Kept even when macOS shows no banner. An operator's notice is kept with its answers instead.
+        if kind != .test, operatorRecord == nil {
+            let about = task ?? reminder?.task ?? ask?.task ?? startTask ?? stopTimer ?? done
+            let sent = SentNotice(kind: kind.rawValue, title: title, subtitle: subtitle, body: body, task: about,
+                                  session: session, link: link, standup: standup)
+            Task { @MainActor in onSent?(sent) }
+        }
         guard available else { return }
         let content = UNMutableNotificationContent()
         content.title = title
