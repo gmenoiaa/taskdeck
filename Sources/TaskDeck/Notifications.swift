@@ -12,6 +12,10 @@ struct NotificationSettings: Codable, Equatable {
     var pullRequests = true
     /// A ticket was assigned to me in a tracker.
     var assigned = true
+    /// Somebody asked for my review of a pull request, on any GitHub account gh is signed in to;
+    /// and whether one asked of a team I am in counts.
+    var reviewRequests = true
+    var reviewRequestsTeams = true
     /// Time stopped and not logged yet, once a day from `unloggedHour` on.
     var unlogged = true
     var unloggedHour = 18
@@ -63,6 +67,8 @@ struct NotificationSettings: Codable, Equatable {
         sessions = try c.decodeIfPresent(Bool.self, forKey: .sessions) ?? true
         pullRequests = try c.decodeIfPresent(Bool.self, forKey: .pullRequests) ?? true
         assigned = try c.decodeIfPresent(Bool.self, forKey: .assigned) ?? true
+        reviewRequests = try c.decodeIfPresent(Bool.self, forKey: .reviewRequests) ?? true
+        reviewRequestsTeams = try c.decodeIfPresent(Bool.self, forKey: .reviewRequestsTeams) ?? true
         unlogged = try c.decodeIfPresent(Bool.self, forKey: .unlogged) ?? true
         unloggedHour = try c.decodeIfPresent(Int.self, forKey: .unloggedHour) ?? 18
         longTimer = try c.decodeIfPresent(Bool.self, forKey: .longTimer) ?? true
@@ -113,7 +119,7 @@ extension AppStore {
 
     /// One thing waiting for me: what the Dock badge counts and the toolbar's list shows.
     struct WaitingItem: Identifiable {
-        enum Kind { case yourTurn, pullRequest, repository, notStarted, assigned, reminder }
+        enum Kind { case yourTurn, pullRequest, repository, notStarted, assigned, reminder, reviewRequest }
         let id: String
         let kind: Kind
         /// Nil for a ticket assigned to me that is not on the board: it has no task yet.
@@ -141,7 +147,10 @@ extension AppStore {
                 tasks[i].reminders?.removeAll { reminders.contains($0.id.uuidString) }
             }
         }
-        clearedWaiting.formUnion(ids.filter { !$0.hasPrefix(Self.reminderPrefix) })
+        // A request told once is not told again, so there is nothing to note for it either.
+        let reviews = Set(ids.filter { $0.hasPrefix(Self.reviewPrefix) })
+        if !reviews.isEmpty { reviewRequests.open.removeAll { reviews.contains(Self.reviewPrefix + $0.id) } }
+        clearedWaiting.formUnion(ids.filter { !$0.hasPrefix(Self.reminderPrefix) && !$0.hasPrefix(Self.reviewPrefix) })
         save()
     }
 
@@ -193,14 +202,19 @@ extension AppStore {
                                      title: "\(ticket.displayRef) \(ticket.title)",
                                      detail: "Assigned to you, not on the board"))
         }
+        for request in reviewRequestsPending {
+            items.append(WaitingItem(id: Self.reviewPrefix + request.id, kind: .reviewRequest,
+                                     title: "\(request.pullRequest.ref) \(request.title)",
+                                     detail: request.asks, link: request.link))
+        }
         return items
     }
 
-    /// The Dock badge's number. Assigned tickets and pull requests count only when the setting
+    /// The Dock badge's number. Assigned tickets and pull requests, review requests included, count only when the setting
     /// asks for them; the bell lists them either way.
     var waitingCount: Int {
         waitingItems.filter {
-            ($0.kind != .assigned || notify.badgeAssigned) && ($0.kind != .pullRequest || notify.badgePullRequests)
+            ($0.kind != .assigned || notify.badgeAssigned) && (($0.kind != .pullRequest && $0.kind != .reviewRequest) || notify.badgePullRequests)
         }.count + operatorState.notices.filter(\.open).count
     }
 
@@ -503,6 +517,9 @@ enum Notifier {
                let text = (response as? UNTextInputNotificationResponse)?.userText {
                 Task { @MainActor in Notifier.onReply?(text, session) }
             }
+            if response.actionIdentifier == Notifier.reviewAction, let link = info["review"] as? String {
+                Task { @MainActor in Notifier.onReview?(link) }
+            }
             if response.actionIdentifier == Notifier.stopAction, let id = (info["stopTimer"] as? String).flatMap(UUID.init(uuidString:)) {
                 Task { @MainActor in Notifier.onStopTimer?(id) }
             }
@@ -579,12 +596,15 @@ enum Notifier {
     static let replyAction = "reply-session"
     static let stopAction = "stop-timer"
     static let doneAction = "move-to-done"
+    static let reviewAction = "start-review"
     /// Set by the store: text typed in a session's banner, and the session's worktree id.
     @MainActor static var onReply: ((String, String) -> Void)?
     /// Set by the store: "Stop Timer" on the banner of a timer that has run for hours.
     @MainActor static var onStopTimer: ((UUID) -> Void)?
     /// Set by the store: "Move to Done" on the banner of a merged pull request.
     @MainActor static var onMoveToDone: ((UUID) -> Void)?
+    /// Set by the store: "Start Review…" on a review request's banner, with the pull request's link.
+    @MainActor static var onReview: ((String) -> Void)?
     /// A pull request banner's button: what to ask, and of which pull request's session.
     struct Ask {
         var ask: PullRequestAsk
@@ -710,7 +730,10 @@ enum Notifier {
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Message to the session")
         let stop = UNNotificationAction(identifier: stopAction, title: "Stop Timer", options: [])
         let done = UNNotificationAction(identifier: doneAction, title: "Move to Done", options: [])
+        // It opens a sheet to confirm, so the app has to come forward.
+        let review = UNNotificationAction(identifier: reviewAction, title: "Start Review…", options: [.foreground])
         center.setNotificationCategories(Set([
+            UNNotificationCategory(identifier: reviewAction, actions: [review], intentIdentifiers: []),
             UNNotificationCategory(identifier: replyAction, actions: [reply], intentIdentifiers: []),
             UNNotificationCategory(identifier: stopAction, actions: [stop], intentIdentifiers: []),
             UNNotificationCategory(identifier: doneAction, actions: [done], intentIdentifiers: []),
@@ -725,16 +748,18 @@ enum Notifier {
     /// With `startTask`, the notification carries a "Start Timer" button for that task, counting
     /// from `since`. With `ask`, it carries the button that sends that ask to the pull request's
     /// session; with `reply` (a worktree id), a text field whose text goes to that session; with
-    /// `stopTimer`, the button that stops the task's timer, and with `done`, the one that moves it to Done; with `operatorNotice`, the
+    /// `stopTimer`, the button that stops the task's timer, with `done`, the one that moves it to Done, and with `review` (a pull
+    /// request's link), the one that opens the review sheet on it; with `operatorNotice`, the
     /// buttons of that operator notice (`OperatorButtons`), about `task` in `space`. A click opens the standup, else the agent session (a worktree id) in Orca,
     /// else the link; with none of them it only brings the app forward.
     static func send(kind: Notice.Kind, title: String, subtitle: String? = nil, body: String, startTask: UUID? = nil,
                      since: Date? = nil, standup: UUID? = nil, session: String? = nil, link: URL? = nil,
                      reminder: (task: UUID, id: UUID)? = nil, ask: Ask? = nil, reply: String? = nil,
-                     stopTimer: UUID? = nil, done: UUID? = nil,
+                     stopTimer: UUID? = nil, done: UUID? = nil, review: String? = nil,
                      operatorNotice: OperatorNotice? = nil, task: UUID? = nil, space: UUID? = nil, choices: [String] = [],
                      operatorRecord: UUID? = nil) {
-        // The operator's buttons and answers stay on the Mac: a channel gets its text only.
+        // The operator's buttons and answers stay on the Mac: a channel gets its text only. So does
+        // Start Review, which opens a sheet that has to be confirmed there.
         var actions: [Notice.Action] = []
         if let startTask, let since { actions.append(.startTimer(task: startTask, since: since)) }
         if let reminder {
@@ -783,6 +808,10 @@ enum Notifier {
         if let done {
             content.categoryIdentifier = doneAction
             info["moveToDone"] = done.uuidString
+        }
+        if let review {
+            content.categoryIdentifier = reviewAction
+            info["review"] = review
         }
         var choiceCategory: UNNotificationCategory?
         if let operatorNotice {

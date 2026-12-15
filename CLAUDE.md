@@ -385,6 +385,14 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   unlogged-time dates, kept at the later of the two), so mark a new kind of sent notice there too.
   The assigned tickets already told about are the "assigned" record, moved on only by the lead
   after the first look, so the Mac that takes over tells exactly what the old lead had not.
+- Reviews asked of the user (`ReviewRequests.swift`) are searched every five minutes on every `gh`
+  account (`review-requested:@me`, so teams too), by the lead Mac only. The "reviews" record keeps,
+  per account, the requests already seen, and the ones told that still stand. The first look at an
+  account only takes note, and the bell lists only what was told, never the backlog. Pull requests
+  opened by bots are left out; team requests have their own setting. An account that did not answer
+  keeps its list, and a request that went and comes back is news again. "Start Review…" (banner and
+  bell) opens the review sheet with the link and the account that was asked; it never starts a
+  session by itself, since the code is somebody else's, and no channel gets that button.
 - Sync stamps are saved as seconds with their fraction (`SyncMeta`, schema 2): whole-second dates
   made two edits in the same second look like a tie. A tie picks the larger record bytes, so both
   Macs agree.

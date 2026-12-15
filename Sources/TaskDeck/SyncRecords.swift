@@ -140,7 +140,7 @@ extension AppStore.Snapshot {
     var said: SaidNotices { SaidNotices(standup: standupRemindedAt, unlogged: unloggedRemindedAt) }
 
     /// Every record that follows the user, by key: "task:<id>", "space:<id>", "repo:<owner/name>", "goal:<id>",
-    /// "standup:<space id>", "columns", "settings", "said" and "assigned".
+    /// "standup:<space id>", "columns", "settings", "said", "assigned" and "reviews".
     func syncRecords() -> [String: Data] {
         var out: [String: Data] = [:]
         func put<Value: Encodable>(_ key: String, _ value: Value) {
@@ -157,6 +157,8 @@ extension AppStore.Snapshot {
         // Assigned tickets already told about. Only the lead Mac changes it after the first look,
         // so the newest copy is the right one and no merging of the two is needed.
         if let knownAssigned { put("assigned", knownAssigned.sorted()) }
+        // The same for review requests, though clearing one from the bell changes it on any Mac.
+        if let reviewRequests { put("reviews", reviewRequests) }
         for (host, state) in hosts ?? [:] { put("host:\(host)", state) }
         return out
     }
@@ -229,6 +231,8 @@ extension AppStore.Snapshot {
         if let data = merged.records["assigned"] {
             out.knownAssigned = try Self.recordDecoder.decode([String].self, from: data)
         }
+        // Gone means turned off on another Mac: kept here, it would be sent straight back.
+        out.reviewRequests = try merged.records["reviews"].map { try Self.recordDecoder.decode(ReviewRequests.self, from: $0) }
         out.schema = merged.schema
         out.sync = merged.meta
         return out

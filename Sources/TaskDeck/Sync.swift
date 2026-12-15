@@ -24,7 +24,9 @@ enum SyncSchema {
     //    lists the ones it works in (`Project.repositoryKeys`). `Project.verifyInstructions` becomes
     //    the part shared by the space's repositories; each has its own (`Repository.verifyNotes`).
     // 11: `Project.operatorAnswersSessions`, the operator answering this space's sessions.
-    static let current = 11
+    // 12: the review requests already told about are synced ("reviews", `ReviewRequests`), with
+    //    their two settings (`NotificationSettings.reviewRequests`, `reviewRequestsTeams`).
+    static let current = 12
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

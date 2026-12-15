@@ -53,6 +53,9 @@ final class AppStore {
     @ObservationIgnored var operatorReplied: [UUID: [Date]] = [:]
     /// Tickets already seen as assigned to me; nil until the first look, which only takes note.
     @ObservationIgnored var knownAssigned: Set<String>?
+    /// Reviews asked of the user on GitHub: those already seen, and those the bell lists.
+    var reviewRequests = ReviewRequests()
+    @ObservationIgnored var refreshingReviewRequests = false
     /// Waiting items the user cleared from the bell's list, by `WaitingItem.id`.
     var clearedWaiting: Set<String> = []
     /// Where reviews and comments were announced up to, by pull request page, from before each
@@ -93,7 +96,8 @@ final class AppStore {
     /// window once it shows the task. Not saved.
     var openTask: UUID?
     /// A request for the main window to open the review sheet: a pull request's link dropped on the
-    /// board, or an empty text from the menu bar, where the sheet looks at the clipboard itself.
+    /// board or of a review request, or an empty text from the menu bar, where the sheet looks at
+    /// the clipboard itself.
     /// Cleared by the window once it shows the sheet. Not saved.
     var openReview: String?
 
@@ -122,6 +126,7 @@ final class AppStore {
 
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var statusLoop: Task<Void, Never>?
+    @ObservationIgnored private var reviewRequestLoop: Task<Void, Never>?
     var refreshingStatuses = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// Live status of the runners' worktrees by id; nil until a runner answered, or when none can be reached.
@@ -210,6 +215,7 @@ final class AppStore {
         var queueHost: String?
         var backgroundHost: String?
         var repositories: [Repository]? = nil
+        var reviewRequests: ReviewRequests? = nil
     }
 
     /// Stamps of the synced records, and the records as last saved, to see what a save changes.
@@ -339,6 +345,7 @@ final class AppStore {
         Notifier.onReply = { [weak self] text, session in self?.reply(text, toSession: session) }
         Notifier.onStopTimer = { [weak self] id in self?.stopTimer(id) }
         Notifier.onMoveToDone = { [weak self] id in self?.moveToDone(id) }
+        Notifier.onReview = { [weak self] link in self?.openReview = link }
         Notifier.onLink = { [weak self] link, space in self?.openNoticeLink(link, space: space) }
         Notifier.onOperator = { [weak self] action, notice, text in self?.answerOperatorNotice(action, notice, text: text) }
         Notifier.onOperatorChoice = { [weak self] choice, question, notice in self?.pickOperatorChoice(choice, question: question, notice) }
@@ -363,6 +370,14 @@ final class AppStore {
                 if self?.isLead == true { await self?.refreshRemoteStatuses() }
                 await self?.refreshAssigned()
                 try? await Task.sleep(for: .seconds(15 * 60))
+            }
+        }
+
+        // Somebody waits for these, so sooner than the trackers, and whether or not the app is in front.
+        reviewRequestLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshReviewRequests()
+                try? await Task.sleep(for: .seconds(5 * 60))
             }
         }
 
@@ -581,6 +596,7 @@ final class AppStore {
         agentQueueAskClaude = snap.agentQueueAskClaude ?? false
         notify = snap.notify ?? NotificationSettings()
         knownAssigned = snap.knownAssigned.map(Set.init)
+        reviewRequests = snap.reviewRequests ?? ReviewRequests()
         clearedWaiting = Set(snap.clearedWaiting ?? [])
         pullRequestFeedbackSeen = snap.pullRequestFeedbackSeen ?? [:]
         ignoredAssigned = Set(snap.ignoredAssigned ?? [])
@@ -665,6 +681,7 @@ final class AppStore {
         snap.queueHost = queueHost
         snap.backgroundHost = backgroundHost
         snap.repositories = repositories.isEmpty ? nil : repositories
+        snap.reviewRequests = reviewRequests.isEmpty ? nil : reviewRequests
         snap.schema = SyncSchema.current
         snap.sync = syncMeta
         return snap
@@ -1740,8 +1757,10 @@ final class AppStore {
     /// everything up to date.
     func refreshEverything() async {
         async let sessions: Void = refreshSessionStatuses(force: true)
+        async let reviews: Void = refreshReviewRequests()
         await refreshRemoteStatuses()
         await sessions
+        await reviews
     }
 
     func refreshRemoteStatuses() async {

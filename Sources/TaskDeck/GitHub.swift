@@ -474,8 +474,8 @@ enum GitHub {
     }
 
     /// Runs gh as the given account, or as gh's active one when none is given.
-    private static func run(_ gh: String, _ args: [String], account: String?,
-                            timeout: TimeInterval = 180) async -> Shell.Result? {
+    static func run(_ gh: String, _ args: [String], account: String?,
+                    timeout: TimeInterval = 180) async -> Shell.Result? {
         guard let account, !account.isEmpty else { return try? await Shell.run(gh, args, timeout: timeout) }
         // The token goes from gh's keyring to gh inside the shell; this app never reads it.
         // Without a token nothing is asked: gh would silently answer as the active account.
