@@ -188,9 +188,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   Every operator notice goes through `sendOperatorNotice`, which keeps it in
   `OperatorState.notices` (last 50, this Mac only): the bell's list (`WaitingList.swift`) shows
   them with the same buttons, and the bell's count and the Dock badge include those still waiting
-  on the user (`OperatorNoticeRecord.open`) until answered, here or on the banner, or cleared;
-  answered ones stay under "Earlier". Every row of the bell's list carries the buttons its banner
-  has (reply to a session, ask a pull request's session, snooze a reminder): a new kind of
+  on the user (`OperatorNoticeRecord.open`) until answered or read (one of its options opened
+  something, `readOperatorNotice`), here or on the banner, or cleared; those stay under "Earlier
+  notifications", where one with no answer can still be answered. Every row of the bell's list carries the buttons its banner
+  has (reply to a session, ask a pull request's session, snooze a reminder), shown as a banner
+  shows them (`RowActions`): one is a button, several go under an Options menu. A new kind of
   waiting item gets its buttons there too.
 - After a merge (`OperatorProduction.swift`), a space with `Project.deployRule` has its merged pull
   requests followed to production on the Mac running the operator (`OperatorState.deploys`, never
@@ -361,6 +363,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   in the Keychain, and its settings text says what leaves the Mac. A channel gets the banner's
   buttons as `Notice.actions` and its Reply field as `Notice.reply`; one that answers back hands
   them to `Notice.Action.perform` and `AppStore.reply`, never to anything else.
+- Every notification sent is kept in `notice-history.json` beside `data.json`
+  (`NoticeHistory.swift`, last 200, this Mac only, never synced) and listed under "Earlier
+  notifications" in the bell's list, together with the operator's, which `OperatorState.notices`
+  keeps instead. A row there only opens what it was about, never the banner's other buttons. Pass
+  `task:` to `Notifier.send` for anything about a task, or its row cannot open it.
 - Telegram (`Telegram.swift`) is the one channel that answers back. Each Mac has a bot of its own
   (token in the Keychain, `telegram-token`, never in `KeyShare.appAccounts`: two Macs cannot read
   one bot) and reads it with long polls, as a client. A chat is connected only by sending the bot

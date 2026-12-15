@@ -262,22 +262,29 @@ extension AppStore {
     }
 
     /// A button on one of the operator's notices. Each does what the user could do in the app.
+    /// One that opened something marks the notice read; one that found nothing to open does not.
     func answerOperatorNotice(_ action: Notifier.OperatorAction, _ notice: Notifier.OperatorButtons, text: String?) {
         switch action {
         case .reply:
             let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if tellOperator(words, about: notice.task) { settleOperatorNotice(notice.record, answer: words) }
         case .openTask:
-            if let id = notice.task, task(id) != nil { openTask = id }
+            guard let id = notice.task, task(id) != nil else { return }
+            openTask = id
+            readOperatorNotice(notice.record)
         case .openOperator:
             Task { await openOperator() }
+            readOperatorNotice(notice.record)
         case .openLink:
-            if let link = notice.link { openNoticeLink(link, space: notice.space) }
+            guard let link = notice.link else { return }
+            openNoticeLink(link, space: notice.space)
+            readOperatorNotice(notice.record)
         case .openSession:
             // A notice kept from before notices named a session opens the task's own.
             let named = notice.session.flatMap { worktree in tasks.lazy.flatMap(sessions(of:)).first { $0.worktreeId == worktree } }
             guard let session = named ?? noticeSession(of: notice.task) else { return }
             Task { await Runners.reveal(session) }
+            readOperatorNotice(notice.record)
         case .stopAnswering:
             guard let id = notice.space, let p = projects.firstIndex(where: { $0.id == id }),
                   projects[p].operatorAnswersSessions == true else { return }
@@ -336,6 +343,14 @@ extension AppStore {
         }
     }
 
+    /// Marks a kept notice read: it moves to "Earlier notifications", where it can still be answered.
+    func readOperatorNotice(_ id: UUID?) {
+        setOperatorState { state in
+            guard let i = state.notices.firstIndex(where: { $0.id == id }) else { return }
+            state.notices[i].markRead()
+        }
+    }
+
     /// An answer the operator offered, picked on its notification or in the app: told back like a typed reply.
     func pickOperatorChoice(_ choice: String, question: String, _ notice: Notifier.OperatorButtons) {
         guard tellOperator(OperatorChoices.picked(choice, question: String(question.prefix(300))), about: notice.task) else { return }
@@ -352,7 +367,7 @@ extension AppStore {
         let task = id.flatMap { self.task($0) }
         guard operatorState.session != nil else {
             Notifier.send(kind: .operator, title: "The operator is not running",
-                          body: "Your answer was not sent. Start the operator from the toolbar, then tell it in its session.")
+                          body: "Your answer was not sent. Start the operator from the toolbar, then tell it in its session.", task: task?.id)
             return false
         }
         _ = logOperator(.board, "You told the operator\(task.map { " about “\(Self.label($0))”" } ?? ""): \(words)", task: task?.id)

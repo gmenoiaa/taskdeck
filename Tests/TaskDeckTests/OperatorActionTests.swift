@@ -170,6 +170,15 @@ final class OperatorActionTests: XCTestCase {
         XCTAssertFalse(asking.open)
         XCTAssertEqual(asking.buttons?.record, asking.id)
 
+        // Opening what a notice is about reads it, with no answer made up for it.
+        var read = OperatorNoticeRecord(kind: "escalate", title: "The operator needs you", body: "Split it?")
+        read.markRead()
+        XCTAssertFalse(read.open)
+        XCTAssertNil(read.answer)
+        var asksNothing = merge
+        asksNothing.markRead()
+        XCTAssertNil(asksNothing.dismissed, "it never waited, so it is not shown as unanswered")
+
         // A state file from before notices were kept still loads.
         let old = try BoardCoding.decoder.decode(OperatorState.self, from: Data(#"{"suggestions":[]}"#.utf8))
         XCTAssertTrue(old.notices.isEmpty)

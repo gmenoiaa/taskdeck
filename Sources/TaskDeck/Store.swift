@@ -269,6 +269,8 @@ final class AppStore {
     var boardProblem: String?
     /// What the operator did and said, this Mac's own (`OperatorLog.swift`).
     var operatorLog: [OperatorLogEntry] = []
+    /// The notifications this Mac sent (`NoticeHistory`), oldest first.
+    var noticeHistory: [SentNotice] = []
     /// The operator's session and suggestions on this Mac (`OperatorState.swift`).
     var operatorState = OperatorState()
     /// `board wait` calls open now: the operator is waiting for news.
@@ -327,6 +329,8 @@ final class AppStore {
         startUpdateChecks()
         applyKeepAwake()
         operatorLog = OperatorLog.load()
+        noticeHistory = NoticeHistory.load()
+        Notifier.onSent = { [weak self] notice in self?.keepSentNotice(notice) }
         operatorState = OperatorState.load()
         applyBoardAccess()
         // Said outright: whether `didSet` runs for values set during init is easy to get wrong.

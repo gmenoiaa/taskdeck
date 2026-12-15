@@ -122,7 +122,7 @@ extension AppStore {
                 if notify.sessions {
                     Notifier.send(kind: .sessions, title: "Session not started on \(machineName)",
                                   body: "\(task.displayRef) \(task.title)".trimmingCharacters(in: .whitespaces)
-                                    + "\n\(error.localizedDescription)")
+                                    + "\n\(error.localizedDescription)", task: task.id)
                 }
             }
         }

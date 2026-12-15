@@ -159,7 +159,7 @@ struct OperatorNoticeRecord: Codable, Identifiable, Equatable {
     /// What the user answered, picked or typed, here or on the banner.
     var answer: String?
     var answeredAt: Date?
-    /// Put away without an answer.
+    /// Put away without an answer, or read: one of its options opened what it is about.
     var dismissed: Bool?
 
     /// How many are kept.
@@ -169,6 +169,12 @@ struct OperatorNoticeRecord: Codable, Identifiable, Equatable {
     /// Still waiting on the user: it asked something, and was neither answered nor put away.
     var open: Bool {
         answer == nil && dismissed != true && (notice == .escalate || !(choices ?? []).isEmpty)
+    }
+
+    /// Read without an answer: it waits no more, and can still be answered. One that asked
+    /// nothing is left as it is, since it never waited.
+    mutating func markRead() {
+        if open { dismissed = true }
     }
 
     var buttons: Notifier.OperatorButtons? {
