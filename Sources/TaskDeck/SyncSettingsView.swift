@@ -127,12 +127,15 @@ struct ConnectedMacsView: View {
                     Label(title, systemImage: "arrow.triangle.2.circlepath").font(.headline)
                     ForEach(macs) { mac in
                         HStack {
-                            Text(mac.name).font(.callout.weight(.medium))
-                            Spacer()
-                            if let seen = mac.seen {
-                                Text("synced \(seen.formatted(date: .omitted, time: .shortened))")
-                                    .font(.caption).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mac.name).font(.callout.weight(.medium))
+                                if let seen = mac.seen {
+                                    Text("synced \(seen.formatted(date: .omitted, time: .shortened))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
+                            Spacer()
+                            ShareScreenButton(peer: store.screenPeer(of: mac.id), name: mac.name)
                         }
                     }
                     let syncing = store.peerStatus.values.contains { $0.syncing }
@@ -239,7 +242,7 @@ struct SyncSettings: View {
                         .disabled(!store.syncEnabled || store.syncPeers.isEmpty)
                     Spacer()
                 }
-                Text("The name the other Mac has in Tailscale. This Mac syncs with them every two minutes and a few seconds after each change. A Mac that can only be reached, not reach out (one shared into another tailnet), still gets everything when this one syncs.")
+                Text("The name the other Mac has in Tailscale. This Mac syncs with them every two minutes and a few seconds after each change. A Mac that can only be reached, not reach out (one shared into another tailnet), still gets everything when this one syncs. Share Screen opens that Mac in Screen Sharing, which must be on there under System Settings → General → Sharing.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             KeysSection()
@@ -366,6 +369,7 @@ private struct PeerRow: View {
                 }
             }
             Spacer()
+            ShareScreenButton(peer: peer, name: status?.name.map(AppStore.shortHostName) ?? peer)
             Button(role: .destructive, action: remove) { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless)
                 .help("Stop syncing with this Mac")

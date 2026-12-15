@@ -117,6 +117,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   sync reply listed `PeerFeature.attach`: an older build given `attach` would start the whole app. A queued task carries
   `runOn`, set when it enters the queue; only that Mac's queue starts it. `TASKDECK_MACHINE_ID`
   gives a test peer on the same Mac its own identity.
+- "Share Screen" (`ScreenSharing.swift`), in the status bar's connected Macs balloon and under
+  Settings → Sync, opens `vnc://<tailnet name>` in macOS's Screen Sharing, after trying port 5900
+  so a Mac with it off gets a message naming the setting. The login is that Mac's own: never pass
+  a user or password in the link, and never turn the setting on over the sync channel.
 - The Start session and review sheets can start a session on another Mac (`RemoteStart.swift`):
   the task carries a `SessionRequest` (names, slug, prompt text; never a path, home or command),
   and only the Mac it names starts it, with its own settings for the space, then clears it. The
