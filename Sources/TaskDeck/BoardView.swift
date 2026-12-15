@@ -750,24 +750,40 @@ struct HostBadge: View {
     }
 }
 
-/// A task's pull requests as badges: one for each in `shown`, which opens it on GitHub, and one
+/// A task's pull requests as badges: one for each in `shown`, which tells how it stands
+/// (`PullRequestPopover`), or opens it on GitHub where no task is given, and one
 /// that only counts `rest` ("+2 merged"). A card lists every open one and counts the others, so a
 /// merged pull request never hides one that still waits and the card stays short.
 struct PullRequestBadges: View {
     let shown: [TaskPullRequest]
     var rest: [TaskPullRequest] = []
     let space: Project?
+    /// The task they belong to. Nil in the menu bar's window, where a popover has no place: a
+    /// click goes straight to GitHub there.
+    var task: UUID?
     var compact = false
     var onRest: () -> Void = {}
+    /// The one whose popover is open.
+    @State private var showing: String?
 
     var body: some View {
+        // The popover asks GitHub again, and an open one that turns out merged moves to `rest`:
+        // its badge stays until the popover closes, or the answer would vanish as it arrives.
+        let shown = shown + rest.filter { $0.id == showing }
+        let rest = rest.filter { $0.id != showing }
         ForEach(shown, id: \.id) { pr in
             if let page = pr.url {
-                Button { Browser.open(page, space: space) } label: {
+                Button {
+                    if task == nil { Browser.open(page, space: space) } else { showing = pr.id }
+                } label: {
                     PullRequestBadge(pr, compact: compact).contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("\(pr.title ?? pr.label)\(pr.attention.map { " — \($0)" } ?? ""). Click to open it.")
+                .help("\(pr.title ?? pr.label)\(pr.attention.map { " — \($0)" } ?? ""). Click to \(task == nil ? "open it" : "see how it stands").")
+                .popover(isPresented: Binding(get: { showing == pr.id }, set: { if !$0, showing == pr.id { showing = nil } }),
+                         arrowEdge: .bottom) {
+                    if let task { PullRequestPopover(taskId: task, id: pr.id) }
+                }
             }
         }
         if !rest.isEmpty {
@@ -788,7 +804,7 @@ struct PullRequestBadges: View {
 }
 
 /// A session's badges: its pull request, when it has one, and the session itself. Two badges so
-/// both stay one click away: the pull request opens on GitHub, the session in its runner.
+/// both stay one click away: the pull request tells how it stands, the session opens in its runner.
 struct SessionBadges: View {
     let session: AgentSession
     let status: SessionStatus?
@@ -800,6 +816,8 @@ struct SessionBadges: View {
     /// The task's other pull requests, which get one badge that counts them.
     var otherPullRequests: [TaskPullRequest] = []
     var onOtherPullRequests: () -> Void = {}
+    /// The task `pullRequests` belong to; see `PullRequestBadges.task`.
+    var task: UUID?
     var compact = false
     /// Hands the two badges to the parent one by one, so a `FlowLayout` can put the second on
     /// its own line. As one unit they were wider than a narrow card and pushed it out of its lane.
@@ -813,7 +831,7 @@ struct SessionBadges: View {
     @ViewBuilder
     private var badges: some View {
         if !pullRequests.isEmpty {
-            PullRequestBadges(shown: pullRequests, rest: otherPullRequests, space: space, compact: compact,
+            PullRequestBadges(shown: pullRequests, rest: otherPullRequests, space: space, task: task, compact: compact,
                               onRest: onOtherPullRequests)
         } else if let status, let pr = status.prURL {
             Button { Browser.open(pr, space: space) } label: {
@@ -1475,10 +1493,12 @@ struct TaskCard: View {
         if let session = store.headlineSession(of: task) {
             SessionBadges(session: session, status: store.status(of: session), space: project,
                           count: store.sessions(of: task).count, pullRequests: pullRequests.shown,
-                          otherPullRequests: pullRequests.rest, onOtherPullRequests: onPullRequests, wraps: true)
+                          otherPullRequests: pullRequests.rest, onOtherPullRequests: onPullRequests,
+                          task: task.id, wraps: true)
         } else {
             // Pull requests added by their link, or whose sessions were all taken off the list.
-            PullRequestBadges(shown: pullRequests.shown, rest: pullRequests.rest, space: project, onRest: onPullRequests)
+            PullRequestBadges(shown: pullRequests.shown, rest: pullRequests.rest, space: project, task: task.id,
+                              onRest: onPullRequests)
         }
     }
 
