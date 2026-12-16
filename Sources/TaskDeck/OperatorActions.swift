@@ -206,6 +206,20 @@ extension AppStore {
         return BoardReply(ok: true, task: boardTask(task, detailed: false), logged: entry)
     }
 
+    /// `board ask <task> comment`: sends the task's session the fixed message about a new comment
+    /// on its ticket, with the same holds as the one that goes by itself, counted together with it.
+    func operatorAskAboutComment(_ task: TaskItem) async -> BoardReply {
+        guard project(task.projectId)?.operatorAccess.runsWork == true else {
+            return .failure("Asking sessions needs “Suggest, move cards and run work” in this space (Edit space, Operator). Say in the log what the session should be asked.")
+        }
+        guard task.commentMarks?.news != nil else { return .failure("No new comment was seen on this task's ticket.") }
+        if let problem = await askAboutComment(task, held: true) {
+            return .failure(problem + " Escalate if it needs the user.")
+        }
+        let entry = logOperator(.board, "Asked the session of “\(Self.label(task))” to read the new comment on its ticket.", task: task.id)
+        return BoardReply(ok: true, task: boardTask(self.task(task.id) ?? task, detailed: false), logged: entry)
+    }
+
     /// `board reply`: answers one of the task's sessions in the operator's own words, only where
     /// the space allows it, only a session of this Mac whose turn is over and that waits for typed
     /// text (never a permission or a list of choices, which are the user's), a few times per
@@ -309,6 +323,7 @@ extension AppStore {
         setOperatorState { state in
             state.notices = Array((state.notices + [record]).suffix(OperatorNoticeRecord.kept))
         }
+        dropHeld(for: record)
         Notifier.send(kind: .operator, title: title, subtitle: subtitle, body: body, session: session, link: link,
                       operatorNotice: kind, task: task, space: space, choices: choices, operatorRecord: record.id)
     }
@@ -349,6 +364,11 @@ extension AppStore {
     /// Marks a kept notice answered, or put away with no answer.
     func settleOperatorNotice(_ id: UUID?, answer: String?) {
         guard let id else { return }
+        // Its other rows are the same topic: put away with it, or for an answer, only the comment,
+        // since a session still waiting or a failed check is not dealt with by telling the operator.
+        let covered = operatorState.notices.first { $0.id == id && $0.open }?.covers ?? []
+        let gone = answer == nil ? covered : covered.filter { $0.hasPrefix(Self.commentPrefix) }
+        if !gone.isEmpty { clearWaiting(gone) }
         setOperatorState { state in
             guard let i = state.notices.firstIndex(where: { $0.id == id }) else { return }
             if let answer {
@@ -433,6 +453,11 @@ extension AppStore {
     func operatorEscalate(_ task: TaskItem?, reason: String, choices: [String] = []) -> BoardReply {
         let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure("Say what the user should look at.") }
+        if let task, let refused = OperatorHold.escalationRefused(
+            asks: sessions(of: task).contains { status(of: $0).map { $0.kind == .yourTurn && $0.ask != nil } ?? false },
+            lastNews: operatorEvents.events.last { $0.task?.id == task.id }?.kind, sessionNotices: notify.sessions) {
+            return .failure(refused)
+        }
         if let held = OperatorActions.escalationHeld(task: task?.id, earlier: operatorState.escalations) {
             return .failure(held)
         }

@@ -12,6 +12,11 @@ struct TicketDetail {
         var raw: String?
         /// Who wrote it, in the form `TicketOptions.me` has: only my own get Edit and Delete.
         var authorId: String?
+        /// When it was written, to the second, as `data.json` keeps dates: a finer one would look
+        /// newer than its own mark after a restart.
+        var at: Date?
+        /// Written by an app or a bot, not a person.
+        var automated: Bool?
     }
 
     var kindLabel: String?
@@ -202,7 +207,8 @@ enum TicketFetcher {
         d.comments = (issue.journals ?? []).map {
             .init(id: "\($0.id)", author: $0.user?.name ?? "—",
                   date: RedmineDate.pretty($0.created_on), body: md($0.notes),
-                  raw: $0.notes ?? "", authorId: $0.user?.id.map { "\($0)" })
+                  raw: $0.notes ?? "", authorId: $0.user?.id.map { "\($0)" },
+                  at: RedmineDate.second($0.created_on))
         }
         return d
     }
@@ -292,7 +298,9 @@ enum TicketFetcher {
                          date: RedmineDate.pretty(c["created"] as? String),
                          body: richText(c["body"]),
                          // Cloud gives structured text here; its wiki markup is read when an edit starts.
-                         raw: c["body"] as? String, authorId: author.flatMap(jiraPerson)?.id)
+                         raw: c["body"] as? String, authorId: author.flatMap(jiraPerson)?.id,
+                         at: RedmineDate.second(c["created"] as? String),
+                         automated: (author?["accountType"] as? String) == "app" ? true : nil)
         }
         return d
     }
@@ -373,13 +381,20 @@ enum TicketFetcher {
             ("Closed", (issue["closed_at"] as? String).map { RedmineDate.pretty($0) }),
         ])
         if ((issue["comments"] as? Int) ?? 0) > 0 {
-            let list = (try await HTTP.getJSON("\(path)/comments?per_page=100", headers: headers) as? [[String: Any]]) ?? []
+            // Oldest first, a hundred a page: the last pages, or a long ticket's new comments never show.
+            let pages = ((issue["comments"] as? Int ?? 0) + 99) / 100
+            var list: [[String: Any]] = []
+            for page in max(1, pages - 2)...pages {
+                list += (try await HTTP.getJSON("\(path)/comments?per_page=100&page=\(page)", headers: headers) as? [[String: Any]]) ?? []
+            }
             d.comments = list.enumerated().map { i, c in
                 .init(id: (c["id"] as? Int).map(String.init) ?? "\(i)",
                       author: login(c["user"]) ?? "—",
                       date: RedmineDate.pretty(c["created_at"] as? String),
                       body: (c["body"] as? String) ?? "",
-                      raw: c["body"] as? String, authorId: login(c["user"]))
+                      raw: c["body"] as? String, authorId: login(c["user"]),
+                      at: RedmineDate.second(c["created_at"] as? String),
+                      automated: ((c["user"] as? [String: Any])?["type"] as? String) == "Bot" ? true : nil)
             }
         }
         return d
@@ -405,6 +420,11 @@ enum RedmineDate {
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSZ"
         return df.date(from: iso)
+    }
+
+    /// The date without its fraction of a second.
+    static func second(_ iso: String?) -> Date? {
+        date(iso).map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
     }
 
     static func pretty(_ iso: String?) -> String {

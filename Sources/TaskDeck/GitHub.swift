@@ -32,6 +32,15 @@ enum GitHub {
         }
     }
 
+    /// A comment's text on one line without Markdown's signs, for a banner or a popover. HTML
+    /// comments are what review apps hide their markers in.
+    static func plain(_ body: String) -> String {
+        body.replacingOccurrences(of: "(?s)<!--.*?-->", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\*\\*|__|`|(?m)^#+\\s*", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
     /// What people said on a pull request: reviews, comments and open review threads by someone
     /// other than the developer's own GitHub accounts and the pull request's author. Bots (CI,
     /// code scanners, review apps) are left out: the agent deals with them, and they comment on
@@ -45,14 +54,7 @@ enum GitHub {
             let body: String
             let at: Date
 
-            /// The text on one line without Markdown's signs, for a banner or a popover. HTML
-            /// comments are what review apps hide their markers in.
-            var plain: String {
-                body.replacingOccurrences(of: "(?s)<!--.*?-->", with: "", options: .regularExpression)
-                    .replacingOccurrences(of: "\\*\\*|__|`|(?m)^#+\\s*", with: "", options: .regularExpression)
-                    .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespaces)
-            }
+            var plain: String { GitHub.plain(body) }
         }
         let number: Int
         /// "open", "merged" or "closed".

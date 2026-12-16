@@ -7,7 +7,7 @@ struct TelegramChannel: NotificationChannel {
     static let id = "telegram"
     var id: String { Self.id }
     let label = "Telegram"
-    let privacyNote = "When this is on, the text of each notification sent to it (task and ticket titles, what an agent asked or answered, pull request comments) goes to Telegram's servers and to the chat you connected, where everyone in it can read it: keep a group to yourself. Chats with a bot are not end-to-end encrypted. What you send back comes the same way and is taken only from you, in the chat you connected: a reply to a session's notification, a notification's buttons, and /waiting."
+    let privacyNote = "When this is on, the text of each notification sent to it (task and ticket titles, what an agent asked or answered, pull request and ticket comments) goes to Telegram's servers and to the chat you connected, where everyone in it can read it: keep a group to yourself. Chats with a bot are not end-to-end encrypted. What you send back comes the same way and is taken only from you, in the chat you connected: a reply to a session's notification, a notification's buttons, and /waiting."
 
     /// Keychain accounts, service `local.taskdeck`. Per Mac, and deliberately not in
     /// `KeyShare.appAccounts`: two Macs reading one bot take each other's messages, so each Mac
@@ -499,7 +499,7 @@ enum TelegramInbox {
     /// its own, so a reply to it answers that session.
     private func sendWaiting(token: String) async {
         guard let store else { return }
-        let items = store.waitingItems
+        let items = store.uncleared
         guard !items.isEmpty else {
             await say("Nothing is waiting for you on \(macName).", token: token)
             return

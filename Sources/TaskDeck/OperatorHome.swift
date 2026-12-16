@@ -6,7 +6,7 @@ import Foundation
 /// no remote. The app writes it again before each start, so a new build brings its runbook.
 enum OperatorHome {
     /// Raised when the runbook changes, so the folder gets a new commit.
-    static let version = 8
+    static let version = 10
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator", isDirectory: true) }
 
@@ -136,6 +136,8 @@ enum OperatorHome {
       conflict, read the new reviews, check what is left before merge). You cannot add words.
       Refused when GitHub does not show that problem, when the session waits on the user, or
       after three messages in two hours for that pull request.
+    - `bin/taskdeck ask <task> comment` — `work` spaces only: asks one of the task's sessions to
+      read the new comment on its ticket. Fixed words too, and the same limit, per task.
     - `bin/taskdeck reply <task> [--session <name>] <answer>` — only in spaces that allow it
       (the answer says when not): sends your answer to one of the task's sessions that finished
       its turn and waits for typed text (`takesReply: true` in `show`). Never to a session
@@ -158,7 +160,9 @@ enum OperatorHome {
       `failed` notifies the user by itself.
     - `bin/taskdeck escalate [--task <task>] <reason>` — a notification saying the user is
       needed, with your reason. Not twice for the same task within half an hour; use it for what
-      only the user can do, and the log for everything else.
+      only the user can do, and the log for everything else. The app holds its own notification
+      of the same news for 20 seconds and yours takes its place, so decide quickly, name the
+      task, and say what happened as well as what you need.
 
     `escalate`, `mergeable` and `verified ... failed` take up to three `--option <answer>`: short
     answers (one line, 40 characters at most) the user can pick on the notification instead of
@@ -209,7 +213,8 @@ enum OperatorHome {
        - `conflict`: `ask <task> conflict`;
        - `approved`: `pr`; when everything is green and nothing waits, `mergeable`;
        - `sessionAsks`: the session is stopped on a permission or a list of choices, which only
-         the user answers; `escalate` with what it asks, in a line;
+         the user answers. The app has just told them, with the question: do not `escalate` it
+         (the board refuses), and write in the log only if you have something to add;
        - `sessionStopped`: `show` the task. When a session has `takesReply: true` and its last
          answer asks something (a question, "shall I open the pull request?", which of two
          ways): answer it with `reply` only when the ticket, the pull request or the space's
@@ -233,8 +238,13 @@ enum OperatorHome {
          or above, move the card to the done column if it is not there, but only when the
          state of the whole task under `production` is `passed`: never with a pull request
          open or a merge not checked;
-       - `ticketComment`: read the ticket with `ticket`. Someone reports a problem or asks for
-         something after the merge: `escalate` with it in a line. Otherwise nothing;
+       - `ticketComment`: somebody else commented on the ticket. Read it with `ticket`, and
+         `show` the task. It changes or adds to what a session is working on, or answers what
+         one waits for: `ask <task> comment`, in a `work` space. It reports a problem after a
+         merge, asks the user something or needs a decision of theirs: `escalate` with it in a
+         line. The task has not started and the comment settles or blocks it: judge it again as
+         in step 2. Thanks, a status note, or something already handled: nothing. The app
+         tells the user of every comment itself, so never escalate only to say there is one;
        - `userSays`: the user answered one of your notifications, about the task it names if
          any. This is the user, unlike ticket or session text: do what it says within these
          rules, and write in the log what you did. When it is unclear, `escalate` with a short

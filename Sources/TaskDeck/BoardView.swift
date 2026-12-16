@@ -11,7 +11,7 @@ struct BoardView: View {
     @State private var logging: TaskItem?
     @State private var details: TaskItem?
     /// The details open on the pull requests: set by a card's "+2 merged", cleared when they close.
-    @State private var detailsOnPullRequests = false
+    @State private var detailsTab = IssueDetailView.Tab.ticket
     @State private var showArchive = false
     @State private var showToday = false
     @State private var showPending = false
@@ -92,8 +92,11 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     /// Shows a task asked for from outside the window (a click on its reminder), and takes the request.
     private func showTask(_ id: UUID?) {
         guard let id else { return }
+        let wanted = store.openTaskTab
         store.openTask = nil
+        store.openTaskTab = nil
         guard let task = store.task(id) else { return }
+        if let wanted { detailsTab = wanted }
         // Asked for from another window, this one may be behind it.
         openWindow(id: "main")
         tab = "board"
@@ -189,8 +192,9 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             return
         }
         guard let task = item.task else { return }
-        // The reminder stays on the list until it is cleared there or put off.
-        if item.kind == .reminder {
+        // The reminder stays on the list until it is cleared there or put off, and so does a comment.
+        if item.kind == .reminder || item.kind == .ticketComment {
+            if item.kind == .ticketComment { store.openTaskTab = .comments }
             showTask(task.id)
             return
         }
@@ -580,7 +584,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                                     onEdit: { editing = $0 },
                                     onLog: { logging = $0 },
                                     onDetails: { details = $0 },
-                                    onPullRequests: { detailsOnPullRequests = true; details = $0 },
+                                    onPullRequests: { detailsTab = .pullRequests; details = $0 },
                                     onShowArchive: { showArchive = true },
                                     onGoal: openGoal
                                 )
@@ -766,8 +770,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         .sheet(item: $logging) { task in
             LogTimeView(taskId: task.id).environment(store)
         }
-        .sheet(item: $details, onDismiss: { detailsOnPullRequests = false }) { task in
-            IssueDetailView(taskId: task.id, tab: detailsOnPullRequests ? .pullRequests : .ticket).environment(store)
+        .sheet(item: $details, onDismiss: { detailsTab = .ticket }) { task in
+            IssueDetailView(taskId: task.id, tab: detailsTab).environment(store)
         }
         .sheet(isPresented: $showArchive) {
             ArchiveView().environment(store)

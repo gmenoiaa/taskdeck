@@ -340,19 +340,32 @@ private struct TelegramSetup: View {
     }
 }
 
-/// One kind of pull request news: whether its session is told by itself, and in which words.
+/// One kind of pull request or ticket news: whether its session is told by itself, and in which words.
 private struct AskSetting: View {
     @Environment(AppStore.self) private var store
-    let ask: PullRequestAsk
+    /// Its name in `NotificationSettings.askMessages`, and the text sent when there is none there.
+    let name: String
+    let template: String
     let label: String
     @Binding var isOn: Bool
+
+    init(name: String, template: String, label: String, isOn: Binding<Bool>) {
+        self.name = name
+        self.template = template
+        self.label = label
+        _isOn = isOn
+    }
+
+    init(ask: PullRequestAsk, label: String, isOn: Binding<Bool>) {
+        self.init(name: ask.rawValue, template: ask.template, label: label, isOn: isOn)
+    }
 
     var body: some View {
         Toggle(label, isOn: $isOn)
         TextField("Message", text: Binding(
-            get: { store.notify.askMessages[ask.rawValue] ?? "" },
-            set: { store.notify.askMessages[ask.rawValue] = $0.isEmpty ? nil : $0 }),
-            prompt: Text(ask.template), axis: .vertical)
+            get: { store.notify.askMessages[name] ?? "" },
+            set: { store.notify.askMessages[name] = $0.isEmpty ? nil : $0 }),
+            prompt: Text(template), axis: .vertical)
             .lineLimit(1...4)
             .labelsHidden()
     }
@@ -393,6 +406,8 @@ private struct NotificationSettingsTab: View {
             Section("Tickets and agents") {
                 Toggle("Ticket assigned to me", isOn: $store.notify.assigned)
                     .help("Checked every 15 minutes while the app is open. Tickets you ignored are not reported.")
+                Toggle("Comment on a ticket on the board", isOn: $store.notify.comments)
+                    .help("In Redmine, Jira or GitHub, checked every 15 minutes for every task that is not archived. Your own comments and those by bots are not reported, nor the ones already there when a task is first looked at. It stays in the bell's list until you clear it, answer from the task's details or hand it to the session.")
                 Toggle("Pull request reviewed, commented on, merged or closed, or its checks fail", isOn: $store.notify.pullRequests)
                     .help("For every pull request on a task's list, read from GitHub every five minutes while it is open. Also when it gets a merge conflict. Comments by bots and your own are not reported.")
                 Toggle("Review of a pull request requested from me", isOn: $store.notify.reviewRequests)
@@ -411,9 +426,13 @@ private struct NotificationSettingsTab: View {
                 AskSetting(ask: .feedback, label: "When someone asks for changes or comments", isOn: $store.notify.autoAskFeedback)
                 AskSetting(ask: .approved, label: "When a pull request is approved", isOn: $store.notify.autoAskApproved)
                 AskSetting(ask: .merged, label: "When a pull request is merged", isOn: $store.notify.autoAskMerged)
+                AskSetting(name: TicketCommentAsk.name, template: TicketCommentAsk.template,
+                           label: "When someone comments on the ticket", isOn: $store.notify.autoAskComments)
                 Text("Sends the pull request's session the message its banner's button would, as soon as the news arrives; the banner then says so. Only to a session on the Mac that watches the pull requests, and only where the runner takes messages (Orca). Not while the session waits on a question or a permission, and at most \(AppStore.autoAskLimit) times in two hours per pull request: then the banner has its button again. Works with the pull request notification above turned off too.")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("Each message can be written in your own words; the button sends the same text. {number} and {url} stand for the pull request's number and address, and the address is added at the end of a text that names neither. Left empty, the message shown in grey is sent.")
+                Text("A comment on the ticket goes to one session of the task: the one waiting for you, else the one working, else the newest. The message never has the comment's words, so the agent needs its own access to the tracker to read it. Anyone who can comment on the ticket can then steer what the agent reads: leave this off for public trackers.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Each message can be written in your own words; the button sends the same text. {number} and {url} stand for the pull request's number and address, {ref} and {url} for the ticket's in the message about a comment, and the address is added at the end of a text that names neither. Left empty, the message shown in grey is sent.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Time") {
@@ -456,7 +475,7 @@ private struct NotificationSettingsTab: View {
                 if store.notify.badge == .waiting {
                     Toggle("Count tickets assigned to me that are not on the board", isOn: $store.notify.badgeAssigned)
                     Toggle("Count pull requests that need a look", isOn: $store.notify.badgePullRequests)
-                    Text("Always counted: sessions where it is your turn, task reminders that came due, and queued tasks that need a repository or did not start. A pull request needs a look while it is open with a review or comment you have not answered, failed checks or a merge conflict, and while your review of it is requested.")
+                    Text("Always counted: sessions where it is your turn, new comments on tickets, task reminders that came due, and queued tasks that need a repository or did not start. A pull request needs a look while it is open with a review or comment you have not answered, failed checks or a merge conflict, and while your review of it is requested.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

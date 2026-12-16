@@ -93,6 +93,7 @@ extension TaskItem {
             for i in reminders.indices where reminders[i].firedAt == nil { reminders[i].firedAt = fired[reminders[i].id] }
             copy.reminders = reminders
         }
+        copy.commentMarks = commentMarks?.keepingLater(of: local.commentMarks) ?? local.commentMarks
         let localPRs = Dictionary((local.pullRequests ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         if var prs = copy.pullRequests {
             for i in prs.indices {

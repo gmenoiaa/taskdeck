@@ -107,7 +107,10 @@ extension AppStore {
         let button = session == nil ? nil : Notifier.Ask(ask: ask, task: task.id, pullRequest: pr.id)
         let banners = notify.pullRequests
         guard notify.autoAsks(ask), let session, let runner = Runners.of(session) else {
-            if banners { Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, link: pr.url, ask: button, done: done, task: task.id) }
+            guard banners else { return }
+            sendUnlessOperatorDoes(task: task.id, row: Self.pullRequestPrefix + pr.id) {
+                Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, link: pr.url, ask: button, done: done, task: task.id)
+            }
             return
         }
         let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
@@ -126,8 +129,11 @@ extension AppStore {
                 }
             }
             guard banners else { return }
-            Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: "\(note ?? ask.sent) \(body)",
-                          link: pr.url, ask: note == nil ? nil : button, done: done, task: task.id)
+            let text = "\(note ?? ask.sent) \(body)", button = note == nil ? nil : button
+            sendUnlessOperatorDoes(task: task.id, row: Self.pullRequestPrefix + pr.id) {
+                Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: text,
+                              link: pr.url, ask: button, done: done, task: task.id)
+            }
         }
     }
 

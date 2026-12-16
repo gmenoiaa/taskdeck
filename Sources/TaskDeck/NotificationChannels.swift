@@ -4,7 +4,7 @@ import Foundation
 /// can be given only some kinds.
 struct Notice {
     enum Kind: String, CaseIterable, Identifiable {
-        case sessions, pullRequests, assigned, reminders, standup, time
+        case sessions, pullRequests, comments, assigned, reminders, standup, time
         /// What the operator session asks the user to look at: a pull request ready to merge,
         /// or something it is stuck on. Its own words, so no channel gets it unless chosen.
         case `operator`
@@ -14,12 +14,13 @@ struct Notice {
         var id: String { rawValue }
 
         /// The kinds a channel can choose between.
-        static let choosable: [Kind] = [.sessions, .pullRequests, .assigned, .reminders, .standup, .time, .operator]
+        static let choosable: [Kind] = [.sessions, .pullRequests, .comments, .assigned, .reminders, .standup, .time, .operator]
 
         var label: String {
             switch self {
             case .sessions: return "Agent sessions"
             case .pullRequests: return "Pull requests"
+            case .comments: return "Comments on tickets"
             case .assigned: return "Tickets assigned to me"
             case .reminders: return "Task reminders"
             case .standup: return "Daily standup"
@@ -51,6 +52,8 @@ struct Notice {
         case snoozeTomorrow(task: UUID, reminder: UUID)
         /// A `PullRequestAsk` by its raw name, so a saved one from a newer version still decodes.
         case ask(String, task: UUID, pullRequest: String)
+        /// Asks the task's session to read the new comment on its ticket.
+        case askTicket(task: UUID)
         case stopTimer(UUID)
         case moveToDone(UUID)
 
@@ -60,6 +63,7 @@ struct Notice {
             case .snoozeHour: return "Snooze 1 Hour"
             case .snoozeTomorrow: return "Tomorrow Morning"
             case .ask(let name, _, _): return PullRequestAsk(rawValue: name)?.button ?? "Ask Session"
+            case .askTicket: return TicketCommentAsk.button
             case .stopTimer: return "Stop Timer"
             case .moveToDone: return "Move to Done"
             }
@@ -75,6 +79,7 @@ struct Notice {
             case .ask(let name, let task, let pullRequest):
                 guard let ask = PullRequestAsk(rawValue: name) else { return false }
                 Notifier.onAsk?(ask, pullRequest, task)
+            case .askTicket(let task): Notifier.onAskTicket?(task)
             case .stopTimer(let task): Notifier.onStopTimer?(task)
             case .moveToDone(let task): Notifier.onMoveToDone?(task)
             }
@@ -100,7 +105,7 @@ protocol NotificationChannel: Sendable {
 /// file from a newer version with a kind this one does not know still loads.
 struct ChannelSettings: Codable, Equatable {
     var enabled = false
-    var kinds: [String] = [Notice.Kind.sessions, .pullRequests, .assigned, .reminders].map(\.rawValue)
+    var kinds: [String] = [Notice.Kind.sessions, .pullRequests, .comments, .assigned, .reminders].map(\.rawValue)
     /// Send only while the user is away from this Mac; the banner is enough while they are at it.
     /// Optional, like `awayMinutes`, so files saved before the option existed still load.
     var onlyWhenAway: Bool?
@@ -125,7 +130,7 @@ struct PushoverChannel: NotificationChannel {
     static let id = "pushover"
     var id: String { Self.id }
     let label = "Pushover"
-    let privacyNote = "When this is on, the text of each notification sent to it (task and ticket titles, what an agent asked or answered, pull request comments) goes to Pushover's servers and from there to your devices."
+    let privacyNote = "When this is on, the text of each notification sent to it (task and ticket titles, what an agent asked or answered, pull request and ticket comments) goes to Pushover's servers and from there to your devices."
 
     /// Keychain accounts, service `local.taskdeck`.
     static let userAccount = "pushover-user"

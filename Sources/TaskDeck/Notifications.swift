@@ -10,6 +10,8 @@ struct NotificationSettings: Codable, Equatable {
     /// A pull request of one of the board's tasks was merged or closed, approved, someone
     /// reviewed or commented on it, its checks failed or it cannot be merged for a conflict.
     var pullRequests = true
+    /// Somebody commented on the ticket of one of the board's tasks.
+    var comments = true
     /// A ticket was assigned to me in a tracker.
     var assigned = true
     /// Somebody asked for my review of a pull request, on any GitHub account gh is signed in to;
@@ -44,8 +46,11 @@ struct NotificationSettings: Codable, Equatable {
     var autoAskFeedback = false
     var autoAskApproved = false
     var autoAskMerged = false
-    /// The user's own text for a message to a session, by `PullRequestAsk` name, sent by the
-    /// button and by itself alike. None, or an empty one, is `PullRequestAsk.template`.
+    /// The same for a new comment on the task's ticket.
+    var autoAskComments = false
+    /// The user's own text for a message to a session, by `PullRequestAsk` name or
+    /// `TicketCommentAsk.name`, sent by the button and by itself alike. None, or an empty one, is
+    /// the `template` of either.
     var askMessages: [String: String] = [:]
     /// The banner's sound: empty for the macOS default, `none` for silence, otherwise the name
     /// of one of the system sounds bundled with the app ("Glass", "Submarine"…).
@@ -66,6 +71,7 @@ struct NotificationSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sessions = try c.decodeIfPresent(Bool.self, forKey: .sessions) ?? true
         pullRequests = try c.decodeIfPresent(Bool.self, forKey: .pullRequests) ?? true
+        comments = try c.decodeIfPresent(Bool.self, forKey: .comments) ?? true
         assigned = try c.decodeIfPresent(Bool.self, forKey: .assigned) ?? true
         reviewRequests = try c.decodeIfPresent(Bool.self, forKey: .reviewRequests) ?? true
         reviewRequestsTeams = try c.decodeIfPresent(Bool.self, forKey: .reviewRequestsTeams) ?? true
@@ -88,6 +94,7 @@ struct NotificationSettings: Codable, Equatable {
         autoAskFeedback = try c.decodeIfPresent(Bool.self, forKey: .autoAskFeedback) ?? false
         autoAskApproved = try c.decodeIfPresent(Bool.self, forKey: .autoAskApproved) ?? false
         autoAskMerged = try c.decodeIfPresent(Bool.self, forKey: .autoAskMerged) ?? false
+        autoAskComments = try c.decodeIfPresent(Bool.self, forKey: .autoAskComments) ?? false
         askMessages = try c.decodeIfPresent([String: String].self, forKey: .askMessages) ?? [:]
         sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
         standup = try c.decodeIfPresent(Bool.self, forKey: .standup) ?? true
@@ -119,7 +126,7 @@ extension AppStore {
 
     /// One thing waiting for me: what the Dock badge counts and the toolbar's list shows.
     struct WaitingItem: Identifiable {
-        enum Kind { case yourTurn, pullRequest, repository, notStarted, assigned, reminder, reviewRequest }
+        enum Kind { case yourTurn, pullRequest, ticketComment, repository, notStarted, assigned, reminder, reviewRequest }
         let id: String
         let kind: Kind
         /// Nil for a ticket assigned to me that is not on the board: it has no task yet.
@@ -138,7 +145,14 @@ extension AppStore {
     }
 
     /// What the bell and the Dock badge show: everything waiting, less what was cleared by hand.
-    var waitingItems: [WaitingItem] { everythingWaiting.filter { !clearedWaiting.contains($0.id) } }
+    /// Nor what one of the operator's notices listed there already says (`OperatorHold`).
+    var waitingItems: [WaitingItem] {
+        let covered = OperatorHold.coveredRows(operatorState.notices)
+        return uncleared.filter { !covered.contains($0.id) }
+    }
+
+    /// The same with those rows, for a list that does not have the operator's notices.
+    var uncleared: [WaitingItem] { everythingWaiting.filter { !clearedWaiting.contains($0.id) } }
 
     /// Takes items off the list without dealing with them. Each comes back the next time it
     /// happens: a session that works again and stops again, a queue start that fails again.
@@ -153,7 +167,12 @@ extension AppStore {
         // A request told once is not told again, so there is nothing to note for it either.
         let reviews = Set(ids.filter { $0.hasPrefix(Self.reviewPrefix) })
         if !reviews.isEmpty { reviewRequests.open.removeAll { reviews.contains(Self.reviewPrefix + $0.id) } }
-        clearedWaiting.formUnion(ids.filter { !$0.hasPrefix(Self.reminderPrefix) && !$0.hasPrefix(Self.reviewPrefix) })
+        // Comments are marked on their task, so a Mac that syncs later does not list them again.
+        let comments = ids.filter { $0.hasPrefix(Self.commentPrefix) }
+        settleComments(Set(comments.compactMap { UUID(uuidString: String($0.dropFirst(Self.commentPrefix.count))) }))
+        clearedWaiting.formUnion(ids.filter { id in
+            ![Self.reminderPrefix, Self.reviewPrefix, Self.commentPrefix].contains { id.hasPrefix($0) }
+        })
         save()
     }
 
@@ -186,15 +205,20 @@ extension AppStore {
             }
             for session in sessions(of: task) {
                 guard let status = status(of: session) else { continue }
-                let key = session.worktreeId ?? session.id.uuidString
                 if status.kind == .yourTurn {
-                    items.append(WaitingItem(id: "turn-\(key)", kind: .yourTurn, task: task, session: session,
+                    items.append(WaitingItem(id: Self.turnRow(session), kind: .yourTurn, task: task, session: session,
                                              detail: "Your turn in \(session.name)", note: status.summary))
                 }
             }
+            if let news = task.commentMarks?.waiting {
+                items.append(WaitingItem(id: Self.commentPrefix + task.id.uuidString, kind: .ticketComment, task: task,
+                                         detail: news.count == 1 ? "\(news.author) commented on the ticket"
+                                             : "\(news.count) new comments on the ticket, the last by \(news.author)",
+                                         note: news.text.isEmpty ? nil : news.text, link: URL(string: task.url)))
+            }
             for pr in task.pullRequestList {
                 guard let attention = pr.attention else { continue }
-                items.append(WaitingItem(id: "pr-\(pr.id)", kind: .pullRequest, task: task,
+                items.append(WaitingItem(id: Self.pullRequestPrefix + pr.id, kind: .pullRequest, task: task,
                                          detail: "\(pr.label): \(attention)", note: pr.title, link: pr.url))
             }
         }
@@ -259,12 +283,17 @@ extension AppStore {
                     let link = status.kind == .prOpen ? status.prURL : nil
                     let session = link == nil ? id : nil
                     let reply = canReply(to: session_, status: status) ? id : nil
-                    if let summary = status.summary {
-                        Notifier.send(kind: .sessions, title: title, subtitle: label(task), body: summary, session: session, link: link,
-                                      reply: reply, task: task.id)
+                    let name = label(task), summary = status.summary
+                    let post = {
+                        Notifier.send(kind: .sessions, title: title, subtitle: summary == nil ? nil : name, body: summary ?? name,
+                                      session: session, link: link, reply: reply, task: task.id)
+                    }
+                    if status.kind == .yourTurn, status.ask != nil {
+                        // Only the user answers these, so there is nothing to wait for.
+                        uncover(Self.turnRow(session_))
+                        post()
                     } else {
-                        Notifier.send(kind: .sessions, title: title, body: label(task), session: session, link: link, reply: reply,
-                                      task: task.id)
+                        sendUnlessOperatorDoes(task: task.id, row: Self.turnRow(session_), post: post)
                     }
                 case .working, .monitoring, .gone, .prMerged, .prClosed:
                     break
@@ -372,8 +401,11 @@ extension AppStore {
                     tellPullRequest(.merged, pr, task, title: "Pull request #\(pr.number) merged", body: label(task),
                                     done: last ? task.id : nil)
                 } else if tell {
-                    Notifier.send(kind: .pullRequests, title: "Pull request #\(pr.number) closed without merging",
-                                  body: label(task), link: pr.url, task: task.id)
+                    let number = pr.number, link = pr.url, name = label(task)
+                    sendUnlessOperatorDoes(task: task.id, row: Self.pullRequestPrefix + pr.id) {
+                        Notifier.send(kind: .pullRequests, title: "Pull request #\(number) closed without merging",
+                                      body: name, link: link, task: task.id)
+                    }
                 }
             }
         } else {
@@ -514,6 +546,9 @@ enum Notifier {
                let task = (info["askTask"] as? String).flatMap(UUID.init(uuidString:)), let pr = info["askPullRequest"] as? String {
                 Task { @MainActor in Notifier.onAsk?(ask, pr, task) }
             }
+            if response.actionIdentifier == Notifier.askTicketAction, let task = (info["askTask"] as? String).flatMap(UUID.init(uuidString:)) {
+                Task { @MainActor in Notifier.onAskTicket?(task) }
+            }
             if response.actionIdentifier == Notifier.replyAction, let session = info["reply"] as? String,
                let text = (response as? UNTextInputNotificationResponse)?.userText {
                 Task { @MainActor in Notifier.onReply?(text, session) }
@@ -618,6 +653,10 @@ enum Notifier {
     static let askPrefix = "ask-session-"
     /// Set by the store: the button on a pull request's banner was pressed.
     @MainActor static var onAsk: ((PullRequestAsk, String, UUID) -> Void)?
+    /// Both the action's and the category's identifier: the button on a ticket comment's banner.
+    static let askTicketAction = "ask-about-ticket"
+    /// Set by the store: that button was pressed, with the task's id.
+    @MainActor static var onAskTicket: ((UUID) -> Void)?
     /// The operator's notices and the buttons each carries. The banner's own click still opens
     /// the link or the session, as for any notice.
     enum OperatorNotice: String, CaseIterable {
@@ -735,7 +774,9 @@ enum Notifier {
         let done = UNNotificationAction(identifier: doneAction, title: "Move to Done", options: [])
         // It opens a sheet to confirm, so the app has to come forward.
         let review = UNNotificationAction(identifier: reviewAction, title: "Start Review…", options: [.foreground])
+        let askTicket = UNNotificationAction(identifier: askTicketAction, title: TicketCommentAsk.button, options: [])
         center.setNotificationCategories(Set([
+            UNNotificationCategory(identifier: askTicketAction, actions: [askTicket], intentIdentifiers: []),
             UNNotificationCategory(identifier: reviewAction, actions: [review], intentIdentifiers: []),
             UNNotificationCategory(identifier: replyAction, actions: [reply], intentIdentifiers: []),
             UNNotificationCategory(identifier: stopAction, actions: [stop], intentIdentifiers: []),
@@ -750,7 +791,8 @@ enum Notifier {
     /// With `reminder`, it carries the snooze buttons and a click opens that task.
     /// With `startTask`, the notification carries a "Start Timer" button for that task, counting
     /// from `since`. With `ask`, it carries the button that sends that ask to the pull request's
-    /// session; with `reply` (a worktree id), a text field whose text goes to that session; with
+    /// session, and with `askTicket` (a task) the one that asks its session to read the ticket's new
+    /// comment; with `reply` (a worktree id), a text field whose text goes to that session; with
     /// `stopTimer`, the button that stops the task's timer, with `done`, the one that moves it to Done, and with `review` (a pull
     /// request's link), the one that opens the review sheet on it; with `operatorNotice`, the
     /// buttons of that operator notice (`OperatorButtons`), about `task` in `space`. Any notice about
@@ -758,7 +800,7 @@ enum Notifier {
     /// else the link; with none of them it only brings the app forward.
     static func send(kind: Notice.Kind, title: String, subtitle: String? = nil, body: String, startTask: UUID? = nil,
                      since: Date? = nil, standup: UUID? = nil, session: String? = nil, link: URL? = nil,
-                     reminder: (task: UUID, id: UUID)? = nil, ask: Ask? = nil, reply: String? = nil,
+                     reminder: (task: UUID, id: UUID)? = nil, ask: Ask? = nil, askTicket: UUID? = nil, reply: String? = nil,
                      stopTimer: UUID? = nil, done: UUID? = nil, review: String? = nil,
                      operatorNotice: OperatorNotice? = nil, task: UUID? = nil, space: UUID? = nil, choices: [String] = [],
                      operatorRecord: UUID? = nil) {
@@ -770,6 +812,7 @@ enum Notifier {
             actions += [.snoozeHour(task: reminder.task, reminder: reminder.id), .snoozeTomorrow(task: reminder.task, reminder: reminder.id)]
         }
         if let ask { actions.append(.ask(ask.ask.rawValue, task: ask.task, pullRequest: ask.pullRequest)) }
+        if let askTicket { actions.append(.askTicket(task: askTicket)) }
         if let stopTimer { actions.append(.stopTimer(stopTimer)) }
         if let done { actions.append(.moveToDone(done)) }
         forward(Notice(kind: kind, title: title, subtitle: subtitle, body: body, link: link, actions: actions,
@@ -807,6 +850,10 @@ enum Notifier {
             content.categoryIdentifier = askPrefix + ask.ask.rawValue
             info["askTask"] = ask.task.uuidString
             info["askPullRequest"] = ask.pullRequest
+        }
+        if let askTicket {
+            content.categoryIdentifier = askTicketAction
+            info["askTask"] = askTicket.uuidString
         }
         if let reply {
             content.categoryIdentifier = replyAction

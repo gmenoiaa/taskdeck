@@ -88,6 +88,9 @@ struct NotificationsInbox: View {
             if let link = item.link { Browser.open(link, space: store.project(item.space)) }
         case .reviewRequest:
             if let link = item.link { store.openNoticeLink(link, space: nil) }
+        case .ticketComment:
+            store.openTaskTab = .comments
+            store.openTask = item.task?.id
         case .reminder: store.openTask = item.task?.id
         case .repository, .notStarted:
             openWindow(id: "main")

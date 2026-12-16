@@ -23,7 +23,7 @@ struct OperatorEvent: Codable, Equatable {
         case deployed
         /// A verifier finished; `show` has its whole answer.
         case verifyDone
-        /// New comments on the ticket of a task whose pull request was merged.
+        /// Somebody else commented on the task's ticket.
         case ticketComment
         /// The user answered one of the operator's notices; `detail` is what they typed.
         case userSays
@@ -58,8 +58,8 @@ struct OperatorTaskSignal: Equatable {
     var column: String
     var sessions: [UUID: Session]
     var pullRequests: [String: PullRequest]
-    /// The ticket's comment count, only once a pull request of the task was merged.
-    var comments: Int?
+    /// The last comment told about on the ticket (`TicketCommentMarks.news`).
+    var comment: TicketCommentNews?
 }
 
 enum OperatorEvents {
@@ -90,9 +90,10 @@ enum OperatorEvents {
                     break
                 }
             }
-            if let was = before.comments, let count = now.comments, count > was {
-                let new = count - was
-                found.append((.ticketComment, now.ref, "\(new) new comment\(new == 1 ? "" : "s") on the ticket after its pull request was merged."))
+            if let comment = now.comment, comment.at > (before.comment?.at ?? .distantPast) {
+                // Who wrote it, never their words: those are read with `ticket`, as the ticket's.
+                let merged = now.pullRequests.values.contains { $0.state == "merged" }
+                found.append((.ticketComment, now.ref, "New comment by \(comment.author) on the ticket\(merged ? ", which has a merged pull request" : "")."))
             }
             for (key, pr) in now.pullRequests {
                 let was = before.pullRequests[key] ?? OperatorTaskSignal.PullRequest()
@@ -174,7 +175,7 @@ extension AppStore {
             signals[task.id] = OperatorTaskSignal(
                 ref: BoardTaskRef(id: task.id, ref: task.displayRef, title: task.title),
                 column: task.status, sessions: sessions, pullRequests: prs,
-                comments: task.pullRequestList.contains { $0.state == "merged" } ? ticketStamp(task)?.comments : nil)
+                comment: task.commentMarks?.news)
         }
         return signals
     }
