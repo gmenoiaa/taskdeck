@@ -43,8 +43,8 @@ enum NoticeHistory {
     }
 }
 
-/// A line under "Earlier notifications" in the bell's list: one of the operator's notices that
-/// no longer waits, or any other notification this Mac sent.
+/// One of the Inbox's earlier notifications: one of the operator's notices that no longer waits,
+/// or any other notification this Mac sent.
 enum EarlierNotice: Identifiable {
     case fromOperator(OperatorNoticeRecord)
     case sent(SentNotice)
@@ -68,6 +68,16 @@ enum EarlierNotice: Identifiable {
     static func merged(_ notices: [OperatorNoticeRecord], _ sent: [SentNotice]) -> [EarlierNotice] {
         (notices.filter { !$0.open }.map(EarlierNotice.fromOperator) + sent.map(EarlierNotice.sent))
             .sorted { $0.at > $1.at }
+    }
+
+    /// The list cut into days, in the order it came.
+    static func byDay(_ notices: [EarlierNotice], calendar: Calendar = .current) -> [(day: Date, notices: [EarlierNotice])] {
+        var days: [(day: Date, notices: [EarlierNotice])] = []
+        for notice in notices {
+            let day = calendar.startOfDay(for: notice.at)
+            if days.last?.day == day { days[days.count - 1].notices.append(notice) } else { days.append((day, [notice])) }
+        }
+        return days
     }
 }
 

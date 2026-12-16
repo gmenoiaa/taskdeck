@@ -103,6 +103,12 @@ final class AppStore {
     /// A task the main window should show: set by a click on its reminder, and cleared by the
     /// window once it shows the task. Not saved.
     var openTask: UUID?
+    /// A task to find among the board's cards, rather than open: set by the Inbox, and cleared by
+    /// the main window once it shows it. Not saved.
+    var showOnBoard: UUID?
+    /// What the Inbox window shows: its tab, and the space every tab lists (nil for all). Not saved.
+    var inboxTab = InboxTab.notifications
+    var inboxSpace: UUID?
     /// A request for the main window to open the review sheet: a pull request's link dropped on the
     /// board or of a review request, or an empty text from the menu bar, where the sheet looks at
     /// the clipboard itself.
@@ -1358,7 +1364,7 @@ final class AppStore {
         return true
     }
 
-    /// The same for the Pull Requests window, which also lists what the round above leaves out:
+    /// The same for the Inbox, which also lists what the round above leaves out:
     /// the ones no task lists, and the ones of archived tasks, read until they end. By itself
     /// (`force` is its button) it reads the board's only on the lead Mac, which announces what is
     /// new in them; the others get the answers by sync.
@@ -1405,7 +1411,7 @@ final class AppStore {
             }
         }
         // By itself only the lead Mac links, or two would add the same one at once; another Mac
-        // gets here for its Pull Requests window.
+        // gets here for its Inbox.
         let linked = isLead || force ? link(found) : 0
         let loose = PullRequestOverview.loose(found: found, known: loosePullRequests, silent: silent, tasks: tasks)
         if loose != loosePullRequests { loosePullRequests = loose }

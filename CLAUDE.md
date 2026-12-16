@@ -196,7 +196,7 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `OperatorState.notices` (last 50, this Mac only): the bell's list (`WaitingList.swift`) shows
   them with the same buttons, and the bell's count and the Dock badge include those still waiting
   on the user (`OperatorNoticeRecord.open`) until answered, here or on the banner, or cleared with
-  its cross; those stay under "Earlier notifications", where one with no answer can still be
+  its cross; those stay in the Inbox's earlier notifications, where one with no answer can still be
   answered. Opening a row, or what its buttons or banner point at, never clears it, reminders
   included: the user wants it listed until they clear it. Every row of the bell's list carries the buttons its banner
   has (reply to a session, ask a pull request's session, snooze a reminder), shown as a banner
@@ -264,12 +264,22 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   opens (`readPullRequest`, which saves and announces like any other read). The menu bar's window
   gives its badges no `task`, so there a click still opens GitHub. Check names come from
   `GitHub.CheckRuns`, the one place that decides what a check counts as.
-- The Pull Requests window (`PullRequestsWindow.swift`, ⇧⌘P) lists each pull request once
-  (`PullRequestOverview.entries`): the tasks', archived ones too, and the developer's open ones no
-  task lists (`AppStore.loosePullRequests`, never saved or announced), by `PullRequestGroup`. While it is open
-  `refreshAllPullRequests` reads them every five minutes; by itself it reads the board's and links
-  new ones only on the lead Mac, which announces what is new. Its rows and the task's PRs tab share
-  `PullRequestFacts`, `PullRequestChips` and `AskSessionMenu`.
+- The Inbox window (`InboxWindow.swift`) has a tab for each of the toolbar's three lists:
+  notifications (`NotificationsInbox.swift`, ⇧⌘N), pull requests (`PullRequestsInbox.swift`, ⇧⌘P)
+  and assigned tickets (`AssignedInbox.swift`, ⌘I). Open it with `store.showInbox` and then
+  `openWindow(id: "inbox")`. The tabs share the space picked, the page (`InboxPage`) and the row
+  (`InboxRow`, `RowActions`), which is also the popups' row: `wideRows` says which of the two it is
+  in. Give a new list the same parts, not a layout of its own.
+- The pull requests tab lists each pull request once (`PullRequestOverview.entries`): the tasks',
+  archived ones too, and the developer's open ones no task lists (`AppStore.loosePullRequests`,
+  never saved or announced), by `PullRequestGroup`. While it is shown `refreshAllPullRequests` reads
+  them every five minutes; by itself it reads the board's and links new ones only on the lead Mac,
+  which announces what is new. Its rows and the task's PRs tab share `PullRequestFacts` and
+  `PullRequestChips`.
+- The toolbar's bell, pull requests and assigned tickets each open a popup first (`PopupList`;
+  `WaitingList.swift`, `ToolbarPopups.swift`), with "Show All…" for the Inbox. A button's number is
+  counted from the same list its popup shows: the "Needs your attention" group of every space's pull
+  requests, and `assignedPending(in:)` of the space shown. The cross on a ticket ignores it.
 - `store.now` changes every second. On the board it is read only in small views of their own
   (`StretchClock`, `TaskTotal`, `TodayTotal`, `RunningTimerLabel`), never in `BoardView` or
   `TaskCard`: a card redrawn each second builds its right-click menu again, which closes the
@@ -412,8 +422,8 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   buttons as `Notice.actions` and its Reply field as `Notice.reply`; one that answers back hands
   them to `Notice.Action.perform` and `AppStore.reply`, never to anything else.
 - Every notification sent is kept in `notice-history.json` beside `data.json`
-  (`NoticeHistory.swift`, last 200, this Mac only, never synced) and listed under "Earlier
-  notifications" in the bell's list, together with the operator's, which `OperatorState.notices`
+  (`NoticeHistory.swift`, last 200, this Mac only, never synced) and listed by day
+  in the Inbox, together with the operator's, which `OperatorState.notices`
   keeps instead. A row there only opens what it was about, never the banner's other buttons. Pass
   `task:` to `Notifier.send` for anything about a task, or its row cannot open it.
 - Telegram (`Telegram.swift`) is the one channel that answers back. Each Mac has a bot of its own

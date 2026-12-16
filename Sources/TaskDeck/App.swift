@@ -19,7 +19,8 @@ struct TaskDeckApp: App {
             BoardView()
                 .environment(store)
                 .tint(Theme.accent)
-                .frame(minWidth: 920, minHeight: 520)
+                // Narrower, and with a timer running the toolbar hides "New task" behind its overflow arrow.
+                .frame(minWidth: 980, minHeight: 520)
         }
         .defaultSize(width: 1180, height: 720)
         .commands { AppCommands(store: store) }
@@ -66,8 +67,8 @@ struct TaskDeckApp: App {
         }
         .defaultSize(width: 640, height: 520)
 
-        Window("Pull Requests", id: "pullRequests") {
-            PullRequestsWindow()
+        Window("Inbox", id: "inbox") {
+            InboxWindow()
                 .environment(store)
                 .tint(Theme.accent)
         }

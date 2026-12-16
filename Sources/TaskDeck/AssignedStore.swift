@@ -21,7 +21,8 @@ extension AppStore {
         if let data = try? JSONEncoder().encode(byName) { try? data.write(to: Self.assignedURL, options: .atomic) }
     }
 
-    private var onBoardIds: Set<String> {
+    /// The ids (`RemoteTicket.id`) the board's tasks have, archived ones too.
+    var onBoardIds: Set<String> {
         Set(tasks.map { "\($0.projectId?.uuidString ?? "")|\($0.ref.lowercased())" })
     }
 
@@ -30,6 +31,38 @@ extension AppStore {
         let onBoard = onBoardIds
         return projects.flatMap { assignedTickets[$0.id] ?? [] }
             .filter { !onBoard.contains($0.id) && !ignoredAssigned.contains($0.id) }
+    }
+
+    /// The spaces whose tickets are listed from `space`: that one, or every one with a tracker when
+    /// none is picked or it has no tracker, as the Inbox opens (`showInbox`).
+    func assignedSources(in space: UUID?) -> [Project] {
+        if let space = project(space), space.kind != .other { return [space] }
+        return projects.filter { $0.kind != .other }
+    }
+
+    /// `assignedPending` of those spaces: what the toolbar counts and its popup lists.
+    func assignedPending(in space: UUID?) -> [RemoteTicket] {
+        let sources = Set(assignedSources(in: space).map(\.id))
+        return assignedPending.filter { sources.contains($0.projectId) }
+    }
+
+    /// Puts assigned tickets on the board, in the column new tasks go to.
+    func addToBoard(_ tickets: [RemoteTicket]) {
+        let added = tickets.map { t in
+            // GitHub's list only says "open"; the read below gets the real state (draft, merged…).
+            TaskItem(projectId: t.projectId, ref: t.ref, title: t.title, url: t.url, status: defaultColumnId,
+                     remoteStatus: project(t.projectId)?.kind == .github ? nil : t.status, remoteType: t.type)
+        }
+        for task in added { upsert(task) }
+        // Only these: the whole board is read every 15 minutes anyway, and a read of it already
+        // running would not know them.
+        Task {
+            for task in added {
+                guard let space = project(task.projectId),
+                      let detail = try? await TicketFetcher.fetch(project: space, ref: task.ref, url: task.url) else { continue }
+                received(detail, for: task.id)
+            }
+        }
     }
 
     func setIgnored(_ ticket: RemoteTicket, _ ignored: Bool) {

@@ -12,12 +12,14 @@ struct BoardView: View {
     @State private var details: TaskItem?
     /// The details open on the pull requests: set by a card's "+2 merged", cleared when they close.
     @State private var detailsOnPullRequests = false
-    @State private var showImport = false
     @State private var showArchive = false
     @State private var showToday = false
     @State private var showPending = false
     @State private var showRunning = false
     @State private var showWaiting = false
+    /// The popups of the pull requests' and the assigned tickets' toolbar buttons.
+    @State private var showPullRequests = false
+    @State private var showAssigned = false
     /// The window's tab: "overview" (the first page), "board" or "goals". Remembered between launches.
     @AppStorage("mainTab") private var tab = "overview"
     /// The goal open in the Goals tab, by id.
@@ -92,6 +94,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         guard let id else { return }
         store.openTask = nil
         guard let task = store.task(id) else { return }
+        // Asked for from another window, this one may be behind it.
+        openWindow(id: "main")
         tab = "board"
         if filter != nil, filter != task.projectId { filter = task.projectId }
         selected = id
@@ -168,10 +172,10 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         tab = "board"
     }
 
-    /// Goes to where a waiting thing is dealt with: the session in Orca, the list of assigned
+    /// Goes to where a waiting thing is dealt with: the session in Orca, the Inbox's assigned
     /// tickets, or the card on the board (found by searching for it).
     private func open(_ item: AppStore.WaitingItem) {
-        if item.kind == .assigned { showImport = true; return }
+        if item.kind == .assigned { openInbox(.assigned, space: filter); return }
         if let session = item.session, item.kind == .yourTurn {
             Task { await Runners.reveal(session) }
             return
@@ -190,9 +194,22 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             showTask(task.id)
             return
         }
+        showOnBoard(task.id)
+    }
+
+    /// Finds a task's card by searching for it, and takes the Inbox's request to.
+    private func showOnBoard(_ id: UUID?) {
+        guard let id else { return }
+        store.showOnBoard = nil
+        guard let task = store.task(id) else { return }
         tab = "board"
         if filter != nil, filter != task.projectId { filter = task.projectId }
         search = task.ref.isEmpty ? task.title : task.ref
+    }
+
+    private func openInbox(_ tab: InboxTab, space: UUID? = nil) {
+        store.showInbox(tab, space: space)
+        openWindow(id: "inbox")
     }
 
     // MARK: Keyboard
@@ -354,6 +371,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         store.openReview = nil
         // Asked for from the bell's list, which would stay in front of the sheet.
         showWaiting = false
+        openWindow(id: "main")
         reviewPullRequest(link.isEmpty ? nil : link)
     }
 
@@ -373,12 +391,12 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         return pending >= 60 ? pending : 0
     }
 
-    /// Running timers: a red button of its own after the space picker, there only while a timer runs,
+    /// Running timers: a red button of its own before the bell, there only while a timer runs,
     /// so a timer is seen even when its card is scrolled away, filtered out or on another tab.
     @ToolbarContentBuilder
     private var runningItem: some ToolbarContent {
         if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .navigation) {
+            ToolbarItem(placement: .primaryAction) {
                 if !store.runningTasks.isEmpty {
                     Button { showRunning.toggle() } label: {
                         // Drawn by hand, like "New task": a tinted button style in the toolbar comes out oversized.
@@ -397,7 +415,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             }
             .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .navigation) {
+            ToolbarItem(placement: .primaryAction) {
                 if !store.runningTasks.isEmpty {
                     Button { showRunning.toggle() } label: { runningLabel }
                         .help(store.runningTasks.count == 1
@@ -427,7 +445,15 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     @ToolbarContentBuilder
     private var searchGap: some ToolbarContent {
         if #available(macOS 26.0, *) {
-            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarSpacer(.fixed, placement: .navigation)
+        }
+    }
+
+    /// A toolbar button's icon with how many things wait behind it; the icon alone when none do.
+    private func counted(_ icon: String, _ count: Int) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon)
+            if count > 0 { Text("\(count)").monospacedDigit() }
         }
     }
 
@@ -602,7 +628,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         // The menu bar carries the shortcuts, so each shows next to its command there.
         .focusedSceneValue(\.board, BoardActions(
             newTask: newTask,
-            fetchAssigned: { showImport = true },
             reviewPullRequest: { reviewPullRequest() },
             logPending: pendingSeconds > 0 ? { showPending = true } : nil,
             showArchive: { showArchive = true },
@@ -617,9 +642,11 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             // Asked for while the window was closed, by the menu bar or a notification.
             showReview(store.openReview)
             showTask(store.openTask)
+            showOnBoard(store.showOnBoard)
         }
         .opensStandups()
         .onChange(of: store.openTask) { _, id in showTask(id) }
+        .onChange(of: store.showOnBoard) { _, id in showOnBoard(id) }
         .onChange(of: filter) { _, new in savedSpace = new?.uuidString ?? "" }
         // The window keeps its name for Mission Control and the Window menu; the toolbar has no room for it.
         .modifier(NoToolbarTitle())
@@ -644,20 +671,11 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 }
                 .fixedSize()
             }
-            ToolbarItem(placement: .principal) {
-                Picker("View", selection: $tab) {
-                    Text("Overview").tag("overview")
-                    Text("Board").tag("board")
-                    Text("Goals").tag("goals")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .help("Overview (⌘1), board (⌘2) or goals (⌘3) of \(store.project(filter)?.name ?? "all spaces")")
-            }
-            runningItem
+            // Keeps the search field a pill of its own: without it it shares the picker's glass.
+            searchGap
             // A field of its own instead of the system search item: that one always sits last in the
-            // toolbar and takes all the room left, and this one goes before the buttons at a fixed width.
-            ToolbarItem(placement: .primaryAction) {
+            // toolbar and takes all the room left, and this one goes after the space picker at a fixed width.
+            ToolbarItem(placement: .navigation) {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search tasks", text: $search)
@@ -678,33 +696,66 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 .padding(.horizontal, 10)
                 .frame(width: 232)
             }
-            // Keeps the search field a pill of its own: without it the buttons that follow share its glass.
-            searchGap
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $tab) {
+                    Text("Overview").tag("overview")
+                    Text("Board").tag("board")
+                    Text("Goals").tag("goals")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .help("Overview (⌘1), board (⌘2) or goals (⌘3) of \(store.project(filter)?.name ?? "all spaces")")
+            }
+            // First on the right, so the buttons after it stay put when a timer starts or stops.
+            runningItem
             ToolbarItemGroup(placement: .primaryAction) {
                 let waiting = store.waitingItems.count + store.operatorState.notices.filter(\.open).count
+                // Each number is the one its popup lists: pull requests of every space, as the
+                // Inbox starts, and the tickets of the space shown here.
+                let attention = store.pullRequestsNeedingAttention
+                let assigned = store.assignedPending(in: filter).count
                 Button { showWaiting.toggle() } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: waiting == 0 ? "bell" : "bell.badge")
-                        if waiting > 0 { Text("\(waiting)").monospacedDigit() }
-                    }
+                    counted(waiting == 0 ? "bell" : "bell.badge", waiting)
                 }
                 .help(waiting == 0 ? "Nothing is waiting for you" : "Waiting for you: \(waiting)")
                 .popover(isPresented: $showWaiting, arrowEdge: .bottom) {
-                    WaitingList { item in
+                    WaitingList(open: { item in
                         showWaiting = false
                         open(item)
+                    }, showAll: {
+                        showWaiting = false
+                        openInbox(.notifications)
+                    })
+                    .environment(store)
+                }
+                Button { showPullRequests.toggle() } label: {
+                    counted("arrow.triangle.pull", attention)
+                }
+                .accessibilityLabel(attention == 0 ? "Pull requests" : "Pull requests, \(attention) need your attention")
+                .help(attention == 0 ? "Open pull requests" : "Open pull requests. Need your attention: \(attention)")
+                .popover(isPresented: $showPullRequests, arrowEdge: .bottom) {
+                    PullRequestsPopup(showAll: {
+                        showPullRequests = false
+                        openInbox(.pullRequests)
+                    }, openTask: { id in
+                        showPullRequests = false
+                        showTask(id)
+                    })
+                    .environment(store)
+                }
+                // Refresh has no button: it is Tasks → Refresh (⌘R), and runs by itself every 15 minutes.
+                Button { showAssigned.toggle() } label: {
+                    counted("tray.and.arrow.down", assigned)
+                }
+                .accessibilityLabel(assigned == 0 ? "Assigned to me" : "Assigned to me, \(assigned) not on the board")
+                .help(assigned == 0 ? "Tickets assigned to you" : "Tickets assigned to you, neither on the board nor ignored: \(assigned)")
+                .popover(isPresented: $showAssigned, arrowEdge: .bottom) {
+                    AssignedPopup(space: filter) {
+                        showAssigned = false
+                        openInbox(.assigned, space: filter)
                     }
                     .environment(store)
                 }
-                Button { openWindow(id: "pullRequests") } label: {
-                    Label("Pull requests", systemImage: "arrow.triangle.pull")
-                }
-                .help("All pull requests and where each stands (⇧⌘P)")
-                // Refresh has no button: it is Tasks → Refresh (⌘R), and runs by itself every 15 minutes.
-                Button { showImport = true } label: {
-                    Label("Assigned to me", systemImage: "tray.and.arrow.down")
-                }
-                .help("Fetch tickets assigned to me (⌘I)")
             }
             newTaskItem
         }
@@ -723,9 +774,6 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         }
         .sheet(isPresented: $showPending) {
             PendingTimeView().environment(store)
-        }
-        .sheet(isPresented: $showImport) {
-            ImportView(space: filter, store: store).environment(store)
         }
         .sheet(isPresented: $reviewingPullRequest) {
             CodeReviewView(space: filter, link: reviewLink).environment(store)
@@ -1038,7 +1086,6 @@ struct KeyCatcher: NSViewRepresentable {
 
 struct BoardActions {
     var newTask: () -> Void
-    var fetchAssigned: () -> Void
     var reviewPullRequest: () -> Void
     /// Nil when there is no time waiting to be logged.
     var logPending: (() -> Void)?
@@ -1069,6 +1116,11 @@ struct AppCommands: Commands {
     @FocusedValue(\.board) private var board
     @Environment(\.openWindow) private var openWindow
 
+    private func openInbox(_ tab: InboxTab) {
+        store.showInbox(tab, space: board == nil ? store.inboxSpace : tab == .assigned ? board?.space : nil)
+        openWindow(id: "inbox")
+    }
+
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { Task { await store.checkForUpdate(userAsked: true) } }
@@ -1080,14 +1132,17 @@ struct AppCommands: Commands {
                 .disabled(board == nil)
         }
         CommandMenu("Tasks") {
-            Button("Fetch Tickets Assigned to Me…") { board?.fetchAssigned() }
+            // Each from the main window starts where its popup does; from the Inbox the space stays.
+            Button("Show Notifications") { openInbox(.notifications) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Show Pull Requests") { openInbox(.pullRequests) }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Show Tickets Assigned to Me") { openInbox(.assigned) }
                 .keyboardShortcut("i", modifiers: .command)
-                .disabled(board == nil)
+            Divider()
             Button("Review a Pull Request…") { board?.reviewPullRequest() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(board == nil || !Runners.anyAvailable)
-            Button("Show Pull Requests") { openWindow(id: "pullRequests") }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Log Pending Time…") { board?.logPending?() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(board?.logPending == nil)

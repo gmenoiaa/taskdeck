@@ -1,104 +1,55 @@
 import SwiftUI
 
-/// The bell's list: everything waiting for the user and the operator's notices, in one list,
-/// each row with the actions its banner had, under one button as on the banner. The operator's
-/// notices stay after they are answered or cleared, under "Earlier notifications", with every other
-/// notification this Mac sent, so a missed banner can still be read. Opening a row never clears it:
-/// that takes its cross, Clear all, or dealing with the thing itself.
+/// The bell's popup: everything waiting for the user and the operator's notices, in one list, each
+/// row with the actions its banner had, under one button as on the banner. What was answered,
+/// cleared or only told is in the Inbox (`NotificationsInbox`), so a missed banner can still be
+/// read. Opening a row never clears it: that takes its cross, Clear All, or dealing with the thing
+/// itself.
 struct WaitingList: View {
     @Environment(AppStore.self) private var store
     let open: (AppStore.WaitingItem) -> Void
-    @State private var showEarlier = false
-    /// How many earlier ones are drawn: all of them at once would slow the list down.
-    @State private var earlierShown = Self.earlierStep
-    private static let earlierStep = 30
-    @State private var height: CGFloat = 0
+    let showAll: () -> Void
 
     var body: some View {
         let items = store.waitingItems
-        let notices = Array(store.operatorState.notices.reversed())
-        let asking = notices.filter(\.open)
-        let earlier = EarlierNotice.merged(store.operatorState.notices, store.noticeHistory)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Waiting for you").font(.headline)
-                Spacer()
-                if !items.isEmpty || !asking.isEmpty {
-                    Button("Clear all") {
-                        store.clearWaiting(items.map(\.id))
-                        for notice in asking { store.settleOperatorNotice(notice.id, answer: nil) }
-                    }
-                    .buttonStyle(.borderless).font(.callout)
-                    .help("Take everything off this list. Each item comes back if it happens again; the operator is not told.")
+        let asking = store.operatorState.notices.reversed().filter(\.open)
+        PopupList(title: "Waiting for you") {
+            if !items.isEmpty || !asking.isEmpty {
+                Button("Clear All") {
+                    store.clearWaiting(items.map(\.id))
+                    for notice in asking { store.settleOperatorNotice(notice.id, answer: nil) }
                 }
+                .buttonStyle(.borderless).font(.callout)
+                .help("Take everything off this list. Each item comes back if it happens again; the operator is not told.")
             }
+            ShowAll(loading: false, help: "Open the Inbox, with earlier notifications too (⇧⌘N)", action: showAll)
+        } rows: {
             if items.isEmpty && asking.isEmpty {
                 Text("Nothing is waiting for you.").font(.callout).foregroundStyle(.secondary)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(asking) { notice in
-                        OperatorNoticeRow(notice: notice)
-                        Divider()
-                    }
-                    ForEach(items) { item in
-                        WaitingRow(item: item, open: open)
-                        Divider()
-                    }
-                    if !earlier.isEmpty {
-                        Button {
-                            showEarlier.toggle()
-                            earlierShown = Self.earlierStep
-                        } label: {
-                            Label("Earlier notifications",
-                                  systemImage: showEarlier ? "chevron.down" : "chevron.right")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.vertical, 6)
-                        if showEarlier {
-                            let shown = earlier.prefix(earlierShown)
-                            ForEach(shown) { notice in
-                                switch notice {
-                                case .fromOperator(let record): OperatorNoticeRow(notice: record)
-                                case .sent(let sent): SentNoticeRow(notice: sent)
-                                }
-                                if notice.id != shown.last?.id { Divider() }
-                            }
-                            if earlier.count > shown.count {
-                                Button("Show Older") { earlierShown += Self.earlierStep }
-                                    .buttonStyle(.borderless).font(.caption)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                            }
-                        }
-                    }
-                }
-                .background(GeometryReader { Color.clear.preference(key: ContentHeight.self, value: $0.size.height) })
+            ForEach(asking) { notice in
+                OperatorNoticeRow(notice: notice)
+                Divider()
             }
-            .onPreferenceChange(ContentHeight.self) { height = $0 }
-            // A scroll view has no height of its own in a popover: it takes its content's, up to a limit.
-            .frame(height: min(460, height))
+            ForEach(items) { item in
+                WaitingRow(item: item, open: open)
+                Divider()
+            }
         }
-        .padding(14)
-        .frame(width: 360)
-    }
-
-    private struct ContentHeight: PreferenceKey {
-        static let defaultValue: CGFloat = 0
-        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
     }
 }
 
-/// The layout every row of the bell's list shares: an icon, the text (a click opens the
-/// thing), its actions under it, and a cross to take it off the list. Only the heading makes
-/// room for the cross: the rest runs to the edge of the list.
-private struct BellRow<Heading: View, Text_: View, Actions: View>: View {
+/// The layout every row of the toolbar's popups and of the Inbox shares: an icon, the text (a
+/// click opens the thing), its actions, and a cross to take it off the list. In a popup the
+/// actions go under the text, and only the heading makes room for the cross; in the Inbox both
+/// go at the end of the line.
+struct InboxRow<Heading: View, Text_: View, Actions: View>: View {
+    @Environment(\.wideRows) private var wide
     let icon: String
     let color: Color
     let clearHelp: String?
+    /// A checkbox in the icon's place.
+    var ticked: Binding<Bool>?
     let onOpen: () -> Void
     let onClear: () -> Void
     @ViewBuilder let heading: Heading
@@ -107,31 +58,49 @@ private struct BellRow<Heading: View, Text_: View, Actions: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon).foregroundStyle(color).frame(width: 18).padding(.top, 1)
-            VStack(alignment: .leading, spacing: 5) {
-                Button(action: onOpen) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        heading.padding(.trailing, clearHelp == nil ? 0 : 24)
-                        text
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                actions
+            if let ticked {
+                Toggle("Select", isOn: ticked).labelsHidden().frame(width: 18)
+            } else {
+                Image(systemName: icon).foregroundStyle(color).frame(width: 18).padding(.top, 1)
             }
-            .overlay(alignment: .topTrailing) {
-                if let clearHelp {
-                    Button(action: onClear) {
-                        Image(systemName: "xmark").font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 18, alignment: .trailing).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(clearHelp)
+            if wide {
+                opener
+                actions
+                // Its room is kept without one, so the actions of all rows line up.
+                ZStack { cross }.frame(width: 20)
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    opener
+                    actions
                 }
+                .overlay(alignment: .topTrailing) { cross }
             }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, wide ? 4 : 7)
+    }
+
+    private var opener: some View {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: wide ? 3 : 1) {
+                heading.padding(.trailing, clearHelp == nil || wide ? 0 : 24)
+                text
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var cross: some View {
+        if let clearHelp {
+            Button(action: onClear) {
+                Image(systemName: "xmark").font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 18, alignment: .trailing).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(clearHelp)
+        }
     }
 }
 
@@ -151,7 +120,7 @@ private struct NoticeHeading: View {
 }
 
 /// Something a row offers to do.
-private struct RowAction {
+struct RowAction {
     let title: String
     let run: () -> Void
 
@@ -164,7 +133,8 @@ private struct RowAction {
 /// What a row offers, the way a macOS banner shows it: a single action is the button itself,
 /// several go under one "Options" menu, so a row stays the same height whatever it offers.
 /// Each inner list is a section of that menu.
-private struct RowActions: View {
+struct RowActions: View {
+    @Environment(\.wideRows) private var wide
     private let sections: [[RowAction]]
 
     init(_ sections: [[RowAction]]) {
@@ -193,7 +163,7 @@ private struct RowActions: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(maxWidth: wide ? nil : .infinity, alignment: .trailing)
         }
     }
 }
@@ -219,6 +189,7 @@ private struct RowPill: View {
 
 /// A text field for an answer, under a row whose Reply was pressed.
 private struct ReplyField: View {
+    @Environment(\.wideRows) private var wide
     let placeholder: String
     @Binding var text: String
     let send: (String) -> Void
@@ -233,6 +204,7 @@ private struct ReplyField: View {
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", action: cancel).controlSize(.small).tint(nil)
         }
+        .frame(width: wide ? 360 : nil)
     }
 
     private func go() {
@@ -244,7 +216,7 @@ private struct ReplyField: View {
 
 /// Something waiting for the user: a session's turn, a pull request, a reminder, a task the
 /// queue could not start, a ticket assigned to them, a review asked of them.
-private struct WaitingRow: View {
+struct WaitingRow: View {
     @Environment(AppStore.self) private var store
     let item: AppStore.WaitingItem
     let open: (AppStore.WaitingItem) -> Void
@@ -252,7 +224,7 @@ private struct WaitingRow: View {
     @State private var text = ""
 
     var body: some View {
-        BellRow(icon: icon, color: color, clearHelp: "Clear this one. It comes back if it happens again.",
+        InboxRow(icon: icon, color: color, clearHelp: "Clear this one. It comes back if it happens again.",
                 onOpen: { open(item) }, onClear: { store.clearWaiting([item.id]) }) {
             if let name {
                 Text(name).lineLimit(1)
@@ -359,14 +331,14 @@ private struct WaitingRow: View {
 
 /// One of the operator's notices, with its banner's buttons: the answers it offered, a reply
 /// of one's own, and what it points at.
-private struct OperatorNoticeRow: View {
+struct OperatorNoticeRow: View {
     @Environment(AppStore.self) private var store
     let notice: OperatorNoticeRecord
     @State private var replying = false
     @State private var text = ""
 
     var body: some View {
-        BellRow(icon: icon, color: notice.open ? .orange : .secondary,
+        InboxRow(icon: icon, color: notice.open ? .orange : .secondary,
                 clearHelp: notice.open ? "Clear this one without answering. The operator is not told." : nil,
                 onOpen: openIt, onClear: { store.settleOperatorNotice(notice.id, answer: nil) }) {
             NoticeHeading(title: notice.title, at: notice.at)
@@ -445,14 +417,14 @@ private struct OperatorNoticeRow: View {
 }
 
 /// A notification this Mac sent, as its banner read. It only opens what it was about: what else
-/// the banner offered may be out of date by now, and is in the list above while it still holds.
-private struct SentNoticeRow: View {
+/// the banner offered may be out of date by now, and is among what waits while it still holds.
+struct SentNoticeRow: View {
     @Environment(AppStore.self) private var store
     let notice: SentNotice
 
     var body: some View {
         let opens = self.opens
-        BellRow(icon: icon, color: .secondary, clearHelp: nil, onOpen: { opens.first?.run() }, onClear: {}) {
+        InboxRow(icon: icon, color: .secondary, clearHelp: nil, onOpen: { opens.first?.run() }, onClear: {}) {
             NoticeHeading(title: notice.title, at: notice.at)
         } text: {
             VStack(alignment: .leading, spacing: 1) {
