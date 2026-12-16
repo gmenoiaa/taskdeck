@@ -51,6 +51,7 @@ enum OperatorActions {
         if let waiting = pr.waiting, waiting > 0 {
             found.append("\(waiting) review\(waiting == 1 ? "" : "s") or comment\(waiting == 1 ? "" : "s") wait for an answer")
         }
+        if let unresolved = pr.unresolvedLabel { found.append("it has \(unresolved)") }
         return found
     }
 

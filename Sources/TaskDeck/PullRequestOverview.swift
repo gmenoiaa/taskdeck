@@ -128,7 +128,9 @@ extension TaskPullRequest {
         closedAt = report.detail.closedAt
         approved = report.feedback.approved
         changesRequested = report.feedback.changesRequested
-        waiting = report.feedback.waiting.count
+        // Those in a thread are counted by the thread, or each would be listed twice.
+        waiting = report.feedback.waiting.filter { !$0.inThread }.count
+        unresolved = report.feedback.unresolved
         checks = report.checks
         conflict = report.conflict
         headSha = report.headSha

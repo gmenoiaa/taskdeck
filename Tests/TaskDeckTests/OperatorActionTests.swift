@@ -23,6 +23,9 @@ final class OperatorActionTests: XCTestCase {
         XCTAssertEqual(OperatorActions.mergeBlockers(pr),
                        ["its checks are pending", "it is not approved", "2 reviews or comments wait for an answer"])
         pr = green()
+        pr.unresolved = 1
+        XCTAssertEqual(OperatorActions.mergeBlockers(pr), ["it has 1 unresolved comment"])
+        pr = green()
         pr.state = "merged"
         XCTAssertEqual(OperatorActions.mergeBlockers(pr), ["it is merged"])
         pr = green()

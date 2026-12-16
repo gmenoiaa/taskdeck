@@ -18,7 +18,9 @@ struct PullRequestStanding: Equatable {
         headline = "Pull request #\(pr.number) \(Self.summary(pr))"
         // Nothing is left to decide on one that ended, and nothing is known before the first answer.
         guard pr.isOpen, pr.checkedAt != nil else { lines = []; return }
-        lines = [Self.review(pr, report?.feedback), Self.checks(pr, report?.runs)]
+        lines = [Self.review(pr, report?.feedback)]
+            + (pr.unresolvedLabel.map { [Line(mood: .waiting, text: $0)] } ?? [])
+            + [Self.checks(pr, report?.runs)]
             + (pr.conflict == true ? [Line(mood: .bad, text: "Merge conflict with its base branch")] : [])
     }
 
@@ -34,6 +36,7 @@ struct PullRequestStanding: Equatable {
         if pr.checks == "failing" { return "has failing checks" }
         if pr.conflict == true { return "has a merge conflict" }
         if (pr.waiting ?? 0) > 0 { return "waits for your answer" }
+        if let unresolved = pr.unresolvedLabel { return "has \(unresolved)" }
         if pr.draft == true { return "is a draft" }
         if OperatorActions.mergeBlockers(pr).isEmpty { return "is ready to merge" }
         if pr.checks == "pending" { return "has checks running" }
@@ -55,7 +58,7 @@ struct PullRequestStanding: Equatable {
             return names.isEmpty ? "" : " by \(list(names))"
         }
         if pr.changesRequested == true {
-            return waiting > 0 ? Line(mood: .waiting, text: "Changes requested\(by(.changesRequested))")
+            return pr.hasFeedbackToAnswer ? Line(mood: .waiting, text: "Changes requested\(by(.changesRequested))")
                 : Line(mood: .neutral, text: "Changes requested\(by(.changesRequested)), and answered since")
         }
         let comments = waiting == 1 ? "1 review or comment to answer" : "\(waiting) reviews or comments to answer"

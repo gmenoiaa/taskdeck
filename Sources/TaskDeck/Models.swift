@@ -757,8 +757,12 @@ struct TaskPullRequest: Identifiable, Codable, Hashable {
     var closedAt: Date?
     var approved: Bool?
     var changesRequested: Bool?
-    /// Reviews and comments by other people since my last push or reply.
+    /// Reviews and comments by other people since my last push or reply, those in a review thread
+    /// left out: `unresolved` counts them.
     var waiting: Int?
+    /// Review threads with somebody else in them, a bot too, that nobody marked resolved. A push or
+    /// a reply does not take one off: only resolving it on GitHub does.
+    var unresolved: Int?
     /// "passing", "failing" or "pending"; nil when the last commit has no checks.
     var checks: String?
     var conflict: Bool?
@@ -775,15 +779,24 @@ struct TaskPullRequest: Identifiable, Codable, Hashable {
     var url: URL? { URL(string: "https://github.com/\(slug)/pull/\(number)") }
     var openedAt: Date { createdAt ?? firstSeen }
     var isOpen: Bool { state == "open" }
+    /// Whether a review or a comment still asks something of me.
+    var hasFeedbackToAnswer: Bool { (waiting ?? 0) > 0 || (unresolved ?? 0) > 0 }
+    /// "1 unresolved comment", "8 unresolved comments"; nil when there is none.
+    var unresolvedLabel: String? {
+        guard let unresolved, unresolved > 0 else { return nil }
+        return unresolved == 1 ? "1 unresolved comment" : "\(unresolved) unresolved comments"
+    }
 
     /// Why an open pull request needs a look, in a few words; nil when nothing waits for me.
     var attention: String? {
         guard isOpen else { return nil }
         var reasons: [String] = []
-        if let waiting, waiting > 0 {
-            reasons.append(changesRequested == true ? "changes requested"
-                           : waiting == 1 ? "1 review or comment to answer" : "\(waiting) reviews or comments to answer")
+        if changesRequested == true, hasFeedbackToAnswer {
+            reasons.append("changes requested")
+        } else if let waiting, waiting > 0 {
+            reasons.append(waiting == 1 ? "1 review or comment to answer" : "\(waiting) reviews or comments to answer")
         }
+        if let unresolvedLabel { reasons.append(unresolvedLabel) }
         if checks == "failing" { reasons.append("checks failed") }
         if conflict == true { reasons.append("merge conflict") }
         return reasons.isEmpty ? nil : reasons.joined(separator: ", ")

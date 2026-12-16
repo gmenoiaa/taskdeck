@@ -30,7 +30,9 @@ enum SyncSchema {
     //    mean production (`Repository.deployBranch`, `deployEnvironments`).
     // 14: the comments already told about are marked on each task (`TaskItem.commentMarks`), with
     //    their two settings (`NotificationSettings.comments`, `autoAskComments`).
-    static let current = 14
+    // 15: a pull request's unresolved review threads are counted apart (`TaskPullRequest.unresolved`)
+    //    and no longer in `waiting`.
+    static let current = 15
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

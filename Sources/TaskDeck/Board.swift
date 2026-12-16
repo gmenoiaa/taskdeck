@@ -180,6 +180,7 @@ struct BoardPullRequest: Codable, Equatable {
     var approved: Bool?
     var changesRequested: Bool?
     var waiting: Int?
+    var unresolved: Int?
     var conflict: Bool?
     var attention: String?
 
@@ -194,6 +195,7 @@ struct BoardPullRequest: Codable, Equatable {
         approved = pr.approved
         changesRequested = pr.changesRequested
         waiting = pr.waiting
+        unresolved = pr.unresolved
         conflict = pr.conflict
         attention = pr.attention
     }
