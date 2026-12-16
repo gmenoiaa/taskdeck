@@ -44,6 +44,7 @@ struct OperatorTaskSignal: Equatable {
         var checks: String?
         var approved: Bool?
         var waiting: Int?
+        var unresolved: Int?
         var conflict: Bool?
         var headSha: String?
     }
@@ -109,7 +110,7 @@ enum OperatorEvents {
                 if pr.checks == "failing", was.checks != "failing" || was.headSha != pr.headSha {
                     found.append((.checksFailed, now.ref, "Checks failed on \(key)."))
                 }
-                if (pr.waiting ?? 0) > (was.waiting ?? 0) {
+                if (pr.waiting ?? 0) > (was.waiting ?? 0) || (pr.unresolved ?? 0) > (was.unresolved ?? 0) {
                     found.append((.feedback, now.ref, "New review or comment on \(key)."))
                 }
                 if pr.approved == true, was.approved != true {
@@ -170,6 +171,7 @@ extension AppStore {
             var prs: [String: OperatorTaskSignal.PullRequest] = [:]
             for pr in task.pullRequestList {
                 prs[pr.id] = .init(state: pr.state, checks: pr.checks, approved: pr.approved, waiting: pr.waiting,
+                                   unresolved: pr.unresolved,
                                    conflict: pr.conflict, headSha: pr.headSha)
             }
             signals[task.id] = OperatorTaskSignal(

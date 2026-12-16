@@ -80,6 +80,48 @@ final class PullRequestStandingTests: XCTestCase {
         XCTAssertEqual(GitHub.CheckRuns([run("c", "CANCELLED")]).state, "passing")
     }
 
+    private func thread(resolved: Bool = false, by authors: [String], bot: Bool = false, at: String = "2026-01-01T10:00:00Z") -> [String: Any] {
+        func comment(_ author: String) -> [String: Any] {
+            ["id": UUID().uuidString, "body": "Look", "createdAt": at, "author": ["__typename": bot ? "Bot" : "User", "login": author]]
+        }
+        return ["isResolved": resolved, "start": ["nodes": [comment(authors.first!)]], "comments": ["nodes": [comment(authors.last!)]]]
+    }
+
+    /// Read from GitHub's answer and saved, as `refreshPullRequestStatuses` does.
+    private func saved(_ threads: [[String: Any]]) throws -> TaskPullRequest {
+        let answer: [String: Any] = [
+            "number": 7, "state": "OPEN", "reviewDecision": "REVIEW_REQUIRED", "author": ["login": "me"],
+            "commits": ["nodes": [["commit": ["oid": "a", "committedDate": "2026-01-01T12:00:00Z"]]]],
+            "reviewThreads": ["nodes": threads],
+        ]
+        var pr = TaskPullRequest(slug: "acme/shop", number: 7)
+        pr.take(try XCTUnwrap(GitHub.pullRequestReport(from: answer, number: 7, mine: ["me"])))
+        return pr
+    }
+
+    func testAnUnresolvedThreadStandsAfterAPushAndFromABot() throws {
+        let pr = try saved([thread(by: ["review-app"], bot: true), thread(by: ["anna"]), thread(by: ["anna", "me"]),
+                            thread(resolved: true, by: ["anna"]), thread(by: ["me"])])
+        XCTAssertEqual(pr.unresolved, 3, "not the resolved one, nor the developer's own remark")
+        XCTAssertEqual(pr.waiting, 0)
+        let standing = PullRequestStanding(pr)
+        XCTAssertEqual(standing.headline, "Pull request #7 has 3 unresolved comments")
+        XCTAssertEqual(standing.lines[1], .init(mood: .waiting, text: "3 unresolved comments"))
+        XCTAssertEqual(PullRequestGroup.of(pr), .attention)
+        XCTAssertEqual(PullRequestAsk.fitting(pr), [.feedback])
+    }
+
+    func testANewCommentInAThreadIsCountedOnce() throws {
+        let pr = try saved([thread(by: ["anna"], at: "2026-01-01T13:00:00Z")])
+        XCTAssertEqual(pr.attention, "1 unresolved comment")
+    }
+
+    func testResolvedThreadsAskForNothing() throws {
+        let pr = try saved([thread(resolved: true, by: ["anna"], at: "2026-01-01T13:00:00Z")])
+        XCTAssertNil(pr.attention)
+        XCTAssertEqual(PullRequestStanding(pr).headline, "Pull request #7 waits for a review")
+    }
+
     func testLongListsAreCut() {
         XCTAssertEqual(PullRequestStanding.list(["a", "b", "c", "d"]), "a, b, c and d")
         XCTAssertEqual(PullRequestStanding.list(["a", "b", "c", "d", "e"]), "a, b, c and 2 more")

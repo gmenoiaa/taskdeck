@@ -62,7 +62,7 @@ enum PullRequestAsk: String, CaseIterable {
         var asks: [PullRequestAsk] = []
         if pr.conflict == true { asks.append(.conflict) }
         if pr.checks == "failing" { asks.append(.checks) }
-        if pr.changesRequested == true || (pr.waiting ?? 0) > 0 { asks.append(.feedback) }
+        if pr.changesRequested == true || pr.hasFeedbackToAnswer { asks.append(.feedback) }
         if pr.approved == true { asks.append(.approved) }
         return asks
     }

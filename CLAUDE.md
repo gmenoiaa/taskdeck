@@ -274,6 +274,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   opens (`readPullRequest`, which saves and announces like any other read). The menu bar's window
   gives its badges no `task`, so there a click still opens GitHub. Check names come from
   `GitHub.CheckRuns`, the one place that decides what a check counts as.
+- A pull request's review threads nobody resolved are counted in `TaskPullRequest.unresolved`,
+  bots' too, whatever was pushed or replied since: only resolving one on GitHub takes it off.
+  `waiting` is the other reviews and comments since the last push or reply, without bots. Ask
+  `hasFeedbackToAnswer` whether either is left, never `waiting` alone. A bot's thread is shown and
+  blocks "ready to merge", and the operator hears of it, but it sends no banner.
 - The Inbox window (`InboxWindow.swift`) has a tab for each of the toolbar's three lists:
   notifications (`NotificationsInbox.swift`, ⇧⌘N), pull requests (`PullRequestsInbox.swift`, ⇧⌘P)
   and assigned tickets (`AssignedInbox.swift`, ⌘I). Open it with `store.showInbox` and then

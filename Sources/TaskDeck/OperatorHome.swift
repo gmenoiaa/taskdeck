@@ -6,7 +6,7 @@ import Foundation
 /// no remote. The app writes it again before each start, so a new build brings its runbook.
 enum OperatorHome {
     /// Raised when the runbook changes, so the folder gets a new commit.
-    static let version = 10
+    static let version = 11
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator", isDirectory: true) }
 
@@ -102,7 +102,8 @@ enum OperatorHome {
       followed), `done`.
     - `bin/taskdeck list [--space <s>] [--column <c>]` — the tasks.
     - `bin/taskdeck show <task>` — one task: ticket fields, sessions with their state and last
-      answer, pull requests with checks, approvals, comments waiting and conflicts.
+      answer, pull requests with checks, approvals, comments waiting,
+      review threads nobody resolved (`unresolved`) and conflicts.
     - `bin/taskdeck wait [--since <cursor>] [--timeout <seconds>]` — blocks until something
       happens on the board, then returns the events and a new cursor. Always pass the cursor
       from the previous answer, so nothing is missed or told twice. It returns empty after the
@@ -148,7 +149,8 @@ enum OperatorHome {
       with their file.
     - `bin/taskdeck mergeable <task> <reason> [--pr <n>]` — tells the user a pull request is
       ready to merge, with a mark on the card. Refused unless it is open, not a draft, approved,
-      with checks passing, no changes requested, no conflict and nothing waiting.
+      with checks passing, no changes requested, no conflict, nothing waiting and
+      no unresolved review thread.
     - `bin/taskdeck verify <task> [--pr <n>]` — after `deployed` news, in spaces that say how to
       check production: starts one verifier session that checks everything of the task that is
       in production together, and changes nothing. Refused while `production.waitingFor` of the

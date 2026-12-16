@@ -133,6 +133,7 @@ struct PullRequestChips: View {
         if pr.checkedAt != nil, pr.isOpen {
             HStack(spacing: 6) {
                 if let review { chip(review.text, review.color) }
+                if let unresolved = pr.unresolvedLabel { chip(unresolved, .orange) }
                 if let checks = pr.checks { chip("Checks \(checks)", checks == "failing" ? .red : checks == "passing" ? .green : .secondary) }
                 if pr.conflict == true { chip("Merge conflict", .red) }
             }
@@ -142,7 +143,7 @@ struct PullRequestChips: View {
     private var review: (text: String, color: Color)? {
         let waiting = pr.waiting ?? 0
         if pr.changesRequested == true {
-            return (waiting > 0 ? "Changes requested" : "Changes requested, answered", waiting > 0 ? .orange : .secondary)
+            return pr.hasFeedbackToAnswer ? ("Changes requested", .orange) : ("Changes requested, answered", .secondary)
         }
         if waiting > 0 { return (waiting == 1 ? "1 comment to answer" : "\(waiting) comments to answer", .orange) }
         if pr.approved == true { return ("Approved", .green) }

@@ -43,8 +43,8 @@ enum GitHub {
 
     /// What people said on a pull request: reviews, comments and open review threads by someone
     /// other than the developer's own GitHub accounts and the pull request's author. Bots (CI,
-    /// code scanners, review apps) are left out: the agent deals with them, and they comment on
-    /// every push.
+    /// code scanners, review apps) are left out of the items: the agent deals with them, and they
+    /// comment on every push. Their review threads still count in `unresolved`.
     struct PullRequestFeedback: Hashable {
         struct Item: Hashable {
             enum Kind: Hashable { case approved, changesRequested, comment }
@@ -53,6 +53,8 @@ enum GitHub {
             let author: String
             let body: String
             let at: Date
+            /// Written in a review thread, which `unresolved` counts.
+            var inThread = false
 
             var plain: String { GitHub.plain(body) }
         }
@@ -65,6 +67,8 @@ enum GitHub {
         let items: [Item]
         /// The last push, or the developer's last comment or reply, whichever is later.
         let answeredAt: Date?
+        /// Review threads nobody marked resolved, whoever wrote in them (`TaskPullRequest.unresolved`).
+        var unresolved = 0
 
         /// What came after the last push or reply and still asks something of the developer.
         /// An approval asks nothing, and it settles what the same reviewer wrote before it:
@@ -355,7 +359,7 @@ enum GitHub {
       } } } } } }
       reviews(last: 50) { nodes { id state body submittedAt author { __typename login } } }
       comments(last: 50) { nodes { id body createdAt author { __typename login } } }
-      reviewThreads(last: 80) { nodes { isResolved comments(last: 1) { nodes { id body createdAt author { __typename login } } } } }
+      reviewThreads(last: 100) { nodes { isResolved start: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { id body createdAt author { __typename login } } } } }
     } } }
     """
 
@@ -369,8 +373,14 @@ enum GitHub {
                     "-f", "query=\(feedbackQuery)"]
         guard let reply = await run(gh, args, account: account), reply.status == 0,
               let root = (try? JSONSerialization.jsonObject(with: reply.out)) as? [String: Any],
-              let pr = ((root["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any],
-              let state = pr["state"] as? String else { return nil }
+              let pr = ((root["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any]
+        else { return nil }
+        return pullRequestReport(from: pr, number: number, mine: mine)
+    }
+
+    /// Reads the answer to `feedbackQuery`. Nil when it is not one.
+    static func pullRequestReport(from pr: [String: Any], number: Int, mine: Set<String>) -> PullRequestReport? {
+        guard let state = pr["state"] as? String else { return nil }
         let iso = ISO8601DateFormatter()
         func nodes(_ object: Any?) -> [[String: Any]] { (object as? [String: Any])?["nodes"] as? [[String: Any]] ?? [] }
         let author = ((pr["author"] as? [String: Any])?["login"] as? String)?.lowercased()
@@ -379,7 +389,7 @@ enum GitHub {
         var items: [PullRequestFeedback.Item] = []
         var answered = nodes(pr["commits"]).compactMap { (($0["commit"] as? [String: Any])?["committedDate"] as? String).flatMap(iso.date) }.max()
         // Everything written, by whom and when: the developer's own count as answers.
-        func take(_ node: [String: Any], date key: String, kind: PullRequestFeedback.Item.Kind?) {
+        func take(_ node: [String: Any], date key: String, kind: PullRequestFeedback.Item.Kind?, inThread: Bool = false) {
             guard let who = node["author"] as? [String: Any], let login = who["login"] as? String,
                   let at = (node[key] as? String).flatMap(iso.date), let id = node["id"] as? String else { return }
             if me.contains(login.lowercased()) {
@@ -388,7 +398,7 @@ enum GitHub {
             }
             guard who["__typename"] as? String == "User", let kind else { return }
             items.append(.init(id: id, kind: kind, author: login,
-                               body: (node["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), at: at))
+                               body: (node["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), at: at, inThread: inThread))
         }
         // Each reviewer's last verdict; GitHub lists reviews oldest first.
         var decisions: [String: String] = [:]
@@ -409,10 +419,16 @@ enum GitHub {
             }
         }
         for comment in nodes(pr["comments"]) { take(comment, date: "createdAt", kind: .comment) }
-        // A thread counts by its last comment, and only while it is open: a resolved thread, or
-        // one whose last word is the developer's, is answered.
+        // As news, a thread counts by its last comment, and only while it is open. Whether it is
+        // dealt with is GitHub's to say, not the date's: one nobody resolved still stands after a
+        // push or a reply, and a review bot's stands like anybody's. Only the developer's own
+        // remarks on their code, with nobody else in them, ask for nothing.
+        var unresolved = 0
         for thread in nodes(pr["reviewThreads"]) where thread["isResolved"] as? Bool != true {
-            for comment in nodes(thread["comments"]) { take(comment, date: "createdAt", kind: .comment) }
+            for comment in nodes(thread["comments"]) { take(comment, date: "createdAt", kind: .comment, inThread: true) }
+            let writers = (nodes(thread["start"]) + nodes(thread["comments"]))
+                .map { (($0["author"] as? [String: Any])?["login"] as? String)?.lowercased() ?? "" }
+            if writers.contains(where: { !me.contains($0) }) { unresolved += 1 }
         }
         // GitHub's own verdict where the repository requires reviews; otherwise each reviewer's last say.
         let decision = pr["reviewDecision"] as? String
@@ -420,7 +436,7 @@ enum GitHub {
         let approved = !changes && (decision == "APPROVED" || (decision == nil && decisions.values.contains("APPROVED")))
         let feedback = PullRequestFeedback(number: pr["number"] as? Int ?? number, state: state.lowercased(),
                                            approved: approved, changesRequested: changes,
-                                           items: items.sorted { $0.at < $1.at }, answeredAt: answered)
+                                           items: items.sorted { $0.at < $1.at }, answeredAt: answered, unresolved: unresolved)
         func date(_ key: String) -> Date? { (pr[key] as? String).flatMap(iso.date) }
         let detail = PullRequestDetail(number: feedback.number, title: pr["title"] as? String ?? "",
                                        body: pr["body"] as? String ?? "", state: feedback.state,
