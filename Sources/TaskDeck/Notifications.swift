@@ -140,7 +140,7 @@ extension AppStore {
         var detail: String
         /// What the session asks for or last said, under the detail.
         var note: String?
-        /// The page a pull request's item opens.
+        /// The page of a pull request or ticket. Where a click on the row goes is in `click`.
         var link: URL?
     }
 
@@ -219,7 +219,8 @@ extension AppStore {
             for pr in task.pullRequestList {
                 guard let attention = pr.attention else { continue }
                 items.append(WaitingItem(id: Self.pullRequestPrefix + pr.id, kind: .pullRequest, task: task,
-                                         detail: "\(pr.label): \(attention)", note: pr.title, link: pr.url))
+                                         session: session(of: pr, task: task), detail: "\(pr.label): \(attention)", note: pr.title,
+                                         link: pr.page(for: PullRequestAsk.fitting(pr))))
             }
         }
         // One line per ticket, whatever the Dock badge counts: these are what "ticket assigned to
@@ -485,7 +486,7 @@ extension AppStore {
                     longTimerReminders[entry.id] = times
                     Notifier.send(kind: .time, title: "Timer still running",
                                   body: "\(label(task)) has been running for \(Fmt.short(entry.duration(now: now))).",
-                                  stopTimer: task.id)
+                                  opens: [.time], stopTimer: task.id)
                 }
             }
         }
@@ -497,7 +498,8 @@ extension AppStore {
             unloggedRemindedAt = now
             save()
             let where_ = pending.count == 1 ? label(pending[0]) : "\(pending.count) tasks"
-            Notifier.send(kind: .time, title: "Time not logged yet", body: "\(Fmt.short(seconds)) on \(where_) is not on Redmine yet.")
+            Notifier.send(kind: .time, title: "Time not logged yet", body: "\(Fmt.short(seconds)) on \(where_) is not on Redmine yet.",
+                          opens: [.unlogged])
         }
     }
 }
@@ -519,25 +521,16 @@ enum Notifier {
                                     withCompletionHandler completionHandler: @escaping () -> Void) {
             let info = response.notification.request.content.userInfo
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-                if let id = (info["standup"] as? String).flatMap(UUID.init(uuidString:)) {
-                    Task { @MainActor in Notifier.onStandup?(id) }
-                } else if let id = info["session"] as? String {
-                    Task { @MainActor in Notifier.onSession?(id) }
-                } else if let link = (info["link"] as? String).flatMap(URL.init(string:)) {
-                    let space = (info["operatorSpace"] as? String).flatMap(UUID.init(uuidString:))
-                    Task { @MainActor in
-                        if let onLink = Notifier.onLink { onLink(link, space) } else { NSWorkspace.shared.open(link) }
-                    }
-                }
+                let click = NoticeClick(info: info)
+                Task { @MainActor in Notifier.onOpen?(click) }
             }
             if let task = (info["reminderTask"] as? String).flatMap(UUID.init(uuidString:)),
                let id = (info["reminder"] as? String).flatMap(UUID.init(uuidString:)) {
-                let snooze: Notifier.Snooze?
+                let snooze: Notifier.Snooze
                 switch response.actionIdentifier {
-                case UNNotificationDefaultActionIdentifier: snooze = nil
                 case Notifier.snoozeHourAction: snooze = .hour
                 case Notifier.snoozeTomorrowAction: snooze = .tomorrow
-                // Dismissed: it stays in the bell's list.
+                // Clicked or dismissed: it stays in the bell's list.
                 default: completionHandler(); return
                 }
                 Task { @MainActor in Notifier.onReminder?(task, id, snooze) }
@@ -628,8 +621,8 @@ enum Notifier {
     static let snoozeHourAction = "snooze-hour"
     static let snoozeTomorrowAction = "snooze-tomorrow"
     private static let reminderCategory = "reminder"
-    /// Set by the store: a task reminder was clicked (no snooze) or put off with one of its buttons.
-    @MainActor static var onReminder: ((UUID, UUID, Snooze?) -> Void)?
+    /// Set by the store: a task reminder was put off with one of its buttons.
+    @MainActor static var onReminder: ((UUID, UUID, Snooze) -> Void)?
     /// Each is both the action's and its category's identifier.
     static let replyAction = "reply-session"
     static let stopAction = "stop-timer"
@@ -657,8 +650,8 @@ enum Notifier {
     static let askTicketAction = "ask-about-ticket"
     /// Set by the store: that button was pressed, with the task's id.
     @MainActor static var onAskTicket: ((UUID) -> Void)?
-    /// The operator's notices and the buttons each carries. The banner's own click still opens
-    /// the link or the session, as for any notice.
+    /// The operator's notices and the buttons each carries. Where the banner's own
+    /// click goes is in `opens`.
     enum OperatorNotice: String, CaseIterable {
         case escalate, mergeable, answered, failed
     }
@@ -746,13 +739,8 @@ enum Notifier {
     @MainActor static var onOperator: ((OperatorAction, OperatorButtons, String?) -> Void)?
     /// Set by the store: one of the answers the operator offered was picked, with its question.
     @MainActor static var onOperatorChoice: ((String, String, OperatorButtons) -> Void)?
-    /// Set by the store: a click on a standup reminder opens that space's update.
-    @MainActor static var onStandup: ((UUID) -> Void)?
-    /// Set by the store: a click on a notice's link, with the space it is about when the notice
-    /// says. Opens it in that space's browser and profile (`Browser.open`).
-    @MainActor static var onLink: ((URL, UUID?) -> Void)?
-    /// Set by the store: a click on a session's banner opens it in Orca, by its worktree id.
-    @MainActor static var onSession: ((String) -> Void)?
+    /// Set by the store: a click on a banner itself, with where it goes.
+    @MainActor static var onOpen: ((NoticeClick) -> Void)?
 
     static func setUp() {
         guard available else { return }
@@ -796,11 +784,13 @@ enum Notifier {
     /// `stopTimer`, the button that stops the task's timer, with `done`, the one that moves it to Done, and with `review` (a pull
     /// request's link), the one that opens the review sheet on it; with `operatorNotice`, the
     /// buttons of that operator notice (`OperatorButtons`), about `task` in `space`. Any notice about
-    /// a task names it in `task`, unless one of the others does: the history opens it. A click opens the standup, else the agent session (a worktree id) in Orca,
-    /// else the link; with none of them it only brings the app forward.
+    /// a task names it in `task`, unless one of the others does: the history opens it.
+    /// A click goes to the first of `opens` that is still there: the standup, the agent session
+    /// (a worktree id), the link, then the task, unless the caller says otherwise. With none, or
+    /// an empty list, it only brings the app forward.
     static func send(kind: Notice.Kind, title: String, subtitle: String? = nil, body: String, startTask: UUID? = nil,
                      since: Date? = nil, standup: UUID? = nil, session: String? = nil, link: URL? = nil,
-                     reminder: (task: UUID, id: UUID)? = nil, ask: Ask? = nil, askTicket: UUID? = nil, reply: String? = nil,
+                     opens: [NoticeTarget]? = nil, reminder: (task: UUID, id: UUID)? = nil, ask: Ask? = nil, askTicket: UUID? = nil, reply: String? = nil,
                      stopTimer: UUID? = nil, done: UUID? = nil, review: String? = nil,
                      operatorNotice: OperatorNotice? = nil, task: UUID? = nil, space: UUID? = nil, choices: [String] = [],
                      operatorRecord: UUID? = nil) {
@@ -817,11 +807,13 @@ enum Notifier {
         if let done { actions.append(.moveToDone(done)) }
         forward(Notice(kind: kind, title: title, subtitle: subtitle, body: body, link: link, actions: actions,
                        reply: operatorNotice == nil ? reply : nil))
+        let about = task ?? reminder?.task ?? ask?.task ?? startTask ?? stopTimer ?? done
+        let click = NoticeClick(targets: opens ?? NoticeTarget.usual, task: about, session: session, link: link,
+                                standup: standup, space: space)
         // Kept even when macOS shows no banner. An operator's notice is kept with its answers instead.
         if kind != .test, operatorRecord == nil {
-            let about = task ?? reminder?.task ?? ask?.task ?? startTask ?? stopTimer ?? done
             let sent = SentNotice(kind: kind.rawValue, title: title, subtitle: subtitle, body: body, task: about,
-                                  session: session, link: link, standup: standup)
+                                  session: session, link: link, standup: standup, opens: click.targets.map(\.rawValue))
             Task { @MainActor in onSent?(sent) }
         }
         guard available else { return }
@@ -832,15 +824,12 @@ enum Notifier {
         // The list of what was sent has one text per notification.
         let body = [subtitle, body].compactMap { $0 }.joined(separator: "\n")
         content.sound = notificationSound
-        var info: [String: Any] = [:]
+        var info = click.info
         if let startTask, let since {
             content.categoryIdentifier = startCategory
             info["task"] = startTask.uuidString
             info["since"] = since.timeIntervalSince1970
         }
-        if let standup { info["standup"] = standup.uuidString }
-        if let session { info["session"] = session }
-        if let link { info["link"] = link.absoluteString }
         if let reminder {
             content.categoryIdentifier = reminderCategory
             info["reminderTask"] = reminder.task.uuidString

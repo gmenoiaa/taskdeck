@@ -112,6 +112,7 @@ struct MenuBarLabel: View {
         }
         // The label exists with every window closed, so it opens what a notification click asks for.
         .opensStandups()
+        .opensInbox()
         // A review asked for with the button of a review request's banner is a sheet of the main
         // window. With the window open, the board takes the request first and this sees nothing to do.
         .onChange(of: store.openReview) { _, link in
@@ -122,6 +123,17 @@ struct MenuBarLabel: View {
         // The same for a task asked for by a click on its reminder.
         .onChange(of: store.openTask) { _, id in
             guard id != nil else { return }
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        // And for its card on the board, or the time not logged yet.
+        .onChange(of: store.showOnBoard) { _, id in
+            guard id != nil else { return }
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        .onChange(of: store.openPending) { _, wanted in
+            guard wanted else { return }
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }

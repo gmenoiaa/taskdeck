@@ -101,13 +101,12 @@ extension AppStore {
         save()
     }
 
-    /// What a reminder's banner was answered with: one of its snooze buttons, or a click, which
-    /// opens the task and leaves the reminder in the bell's list until it is cleared there.
-    func answerReminder(task id: UUID, id reminderId: UUID, snooze: Notifier.Snooze?) {
+    /// One of the snooze buttons of a reminder, on its banner or its row. A click opens the task
+    /// instead, and leaves the reminder in the bell's list until it is cleared there.
+    func answerReminder(task id: UUID, id reminderId: UUID, snooze: Notifier.Snooze) {
         switch snooze {
         case .hour: snoozeReminder(task: id, reminderId, until: Date().addingTimeInterval(3600))
         case .tomorrow: snoozeReminder(task: id, reminderId, until: Reminders.tomorrowMorning(hour: notify.workFrom))
-        case nil: openTask = id
         }
     }
 

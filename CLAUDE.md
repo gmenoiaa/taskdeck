@@ -444,6 +444,14 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   in the Keychain, and its settings text says what leaves the Mac. A channel gets the banner's
   buttons as `Notice.actions` and its Reply field as `Notice.reply`; one that answers back hands
   them to `Notice.Action.perform` and `AppStore.reply`, never to anything else.
+- Where a click on a notification goes is decided in `NoticeClick.swift` only, and the banner, the
+  bell's row and the Inbox's row all go through `AppStore.openNotice`: never open anything from a
+  row or a banner's handler directly. It goes to where the news is dealt with: the session when it
+  waits or was asked to act (the operator's escalations, conflicts, checks and reviews sent to it
+  by themselves), else what there is to read or decide (checks tab, review, Comments tab), else
+  the task. `Notifier.send(opens:)` lists the targets in order and the first still there opens;
+  without it, the standup, session, link, then task. News that names no session opens none. A new
+  kind of notice gets its targets there, the same for its banner and its bell row.
 - Every notification sent is kept in `notice-history.json` beside `data.json`
   (`NoticeHistory.swift`, last 200, this Mac only, never synced) and listed by day
   in the Inbox, together with the operator's, which `OperatorState.notices`

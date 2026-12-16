@@ -164,7 +164,8 @@ extension AppStore {
             return
         }
         let lines = told.prefix(4).map { "\($0.news.author) on \(label($0.task))" }.joined(separator: "\n")
-        Notifier.send(kind: .comments, title: "New comments on \(told.count) tickets", body: lines + (told.count > 4 ? "\n…" : ""))
+        Notifier.send(kind: .comments, title: "New comments on \(told.count) tickets", body: lines + (told.count > 4 ? "\n…" : ""),
+                      opens: [.notifications])
     }
 
     private func bannerComment(_ task: TaskItem, news: TicketCommentNews, fresh: Int, note: String?, button: Bool) {
@@ -173,7 +174,7 @@ extension AppStore {
         sendUnlessOperatorDoes(task: task.id, row: Self.commentPrefix + task.id.uuidString) {
             Notifier.send(kind: .comments, title: "New comment on \(task.displayRef)", subtitle: task.title.isEmpty ? nil : task.title,
                           body: [note, body].compactMap { $0 }.joined(separator: " "), link: URL(string: task.url),
-                          askTicket: asks ? task.id : nil, task: task.id)
+                          opens: [.comments, .link], askTicket: asks ? task.id : nil, task: task.id)
         }
     }
 
@@ -218,7 +219,8 @@ extension AppStore {
         Task {
             if let problem = await askAboutComment(task, held: false) {
                 Notifier.send(kind: .sessions, title: "Message not sent", subtitle: label(task), body: problem,
-                              link: URL(string: task.url), task: id)
+                              session: sessionForTicket(task)?.worktreeId, link: URL(string: task.url),
+                              opens: [.session, .task], task: id)
             } else if let news = task.commentMarks?.waiting {
                 settleComments([id], upTo: news.at)
             }

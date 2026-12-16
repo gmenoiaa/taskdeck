@@ -107,9 +107,13 @@ final class AppStore {
     var openTask: UUID?
     /// The tab `openTask` opens on when not the ticket's; cleared with it.
     var openTaskTab: IssueDetailView.Tab?
-    /// A task to find among the board's cards, rather than open: set by the Inbox, and cleared by
-    /// the main window once it shows it. Not saved.
+    /// A task to find among the board's cards, rather than open: set by a click on news about the
+    /// agent queue, and cleared by the main window once it shows it. Not saved.
     var showOnBoard: UUID?
+    /// The Inbox's tab a click on a notification asks for, and whether it asks for the sheet that
+    /// logs tracked time. Cleared once shown. Not saved.
+    var openInbox: InboxTab?
+    var openPending = false
     /// What the Inbox window shows: its tab, and the space every tab lists (nil for all). Not saved.
     var inboxTab = InboxTab.notifications
     var inboxSpace: UUID?
@@ -360,19 +364,13 @@ final class AppStore {
         loadAssigned()
         Notifier.setUp()
         Notifier.onStart = { [weak self] id, since in self?.startTimer(id, from: since) }
-        Notifier.onStandup = { [weak self] id in self?.openStandup = id }
-        Notifier.onSession = { [weak self] worktree in
-            guard let self, let session = self.tasks.lazy.flatMap(self.sessions(of:)).first(where: { $0.worktreeId == worktree })
-            else { return }
-            Task { await Runners.reveal(session) }
-        }
+        Notifier.onOpen = { [weak self] click in self?.openNotice(click) }
         Notifier.onAsk = { [weak self] ask, pr, task in self?.ask(ask, pullRequest: pr, task: task) }
         Notifier.onAskTicket = { [weak self] task in self?.askAboutComment(task: task) }
         Notifier.onReply = { [weak self] text, session in self?.reply(text, toSession: session) }
         Notifier.onStopTimer = { [weak self] id in self?.stopTimer(id) }
         Notifier.onMoveToDone = { [weak self] id in self?.moveToDone(id) }
         Notifier.onReview = { [weak self] link in self?.openReview = link }
-        Notifier.onLink = { [weak self] link, space in self?.openNoticeLink(link, space: space) }
         Notifier.onOperator = { [weak self] action, notice, text in self?.answerOperatorNotice(action, notice, text: text) }
         Notifier.onOperatorChoice = { [weak self] choice, question, notice in self?.pickOperatorChoice(choice, question: question, notice) }
         Notifier.onReminder = { [weak self] task, id, snooze in self?.answerReminder(task: task, id: id, snooze: snooze) }

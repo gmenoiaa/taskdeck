@@ -4,7 +4,6 @@ import SwiftUI
 /// Mac sent and the operator's, day by day.
 struct NotificationsInbox: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.openWindow) private var openWindow
     @State private var shown = Shown.all
     @State private var search = ""
 
@@ -33,7 +32,7 @@ struct NotificationsInbox: View {
             if shown != .earlier, waiting > 0 {
                 Section("Waiting for you (\(waiting))") {
                     ForEach(asking) { OperatorNoticeRow(notice: $0) }
-                    ForEach(items) { WaitingRow(item: $0, open: open) }
+                    ForEach(items) { WaitingRow(item: $0) }
                 }
             }
             if shown != .waiting {
@@ -76,25 +75,5 @@ struct NotificationsInbox: View {
             texts = [n.title, n.subtitle, n.body]
         }
         return (store.inboxSpace == nil || space == store.inboxSpace) && WordSearch.matches(search, in: texts)
-    }
-
-    /// Where the bell's rows go too (`BoardView.open`), from this window.
-    private func open(_ item: AppStore.WaitingItem) {
-        switch item.kind {
-        case .assigned: store.inboxTab = .assigned
-        case .yourTurn:
-            if let session = item.session { Task { await Runners.reveal(session) } }
-        case .pullRequest:
-            if let link = item.link { Browser.open(link, space: store.project(item.space)) }
-        case .reviewRequest:
-            if let link = item.link { store.openNoticeLink(link, space: nil) }
-        case .ticketComment:
-            store.openTaskTab = .comments
-            store.openTask = item.task?.id
-        case .reminder: store.openTask = item.task?.id
-        case .repository, .notStarted:
-            openWindow(id: "main")
-            store.showOnBoard = item.task?.id
-        }
     }
 }
