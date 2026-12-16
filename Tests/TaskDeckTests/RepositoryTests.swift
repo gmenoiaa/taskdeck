@@ -90,6 +90,85 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(Repository(slug: "acme/api").displayName, "api")
     }
 
+    func testASessionTakesWhatTheRepositorySaysElseTheSpace() {
+        var space = Project(name: "Acme")
+        space.githubAccount = "work"
+        space.claudeHome = "~/.claude-work"
+        space.sessionAgent = "codex"
+        var repository = Repository(slug: "acme/api")
+        XCTAssertEqual(LaunchSettings.of(space: space, repository: nil, local: nil),
+                       LaunchSettings(account: "work", home: "~/.claude-work", agent: "codex"))
+        // A field left empty, or holding only spaces, follows the space.
+        repository.githubAccount = " "
+        XCTAssertEqual(LaunchSettings.of(space: space, repository: repository, local: LocalRepository(claudeHome: "")),
+                       LaunchSettings(account: "work", home: "~/.claude-work", agent: "codex"))
+        // Each one on its own: setting the account leaves the rest with the space.
+        repository.githubAccount = "other"
+        XCTAssertEqual(LaunchSettings.of(space: space, repository: repository, local: nil),
+                       LaunchSettings(account: "other", home: "~/.claude-work", agent: "codex"))
+        repository.sessionAgent = "claude"
+        repository.baseBranch = "develop"
+        XCTAssertEqual(LaunchSettings.of(space: space, repository: repository, local: LocalRepository(claudeHome: "~/.claude-api")),
+                       LaunchSettings(account: "other", home: "~/.claude-api", agent: "claude", base: "develop"))
+        XCTAssertEqual(LaunchSettings.of(space: nil, repository: nil, local: nil), LaunchSettings())
+    }
+
+    func testTheRunnersFoldersAreOneUnlessTheyDiffer() {
+        func repo(_ runner: String, _ path: String, id: String? = nil) -> SessionRepo {
+            SessionRepo(id: id ?? path, name: "api", path: path, owner: "acme", slug: "acme/api", runner: runner)
+        }
+        let runners = ["orca", "claude-code", "codex"]
+        XCTAssertEqual(CheckoutFolders.of([repo("orca", "/a", id: "o1"), repo("claude-code", "/a"), repo("codex", "/a")], chosen: nil, runners: runners),
+                       CheckoutFolders(paths: ["/a"], chosen: nil, missing: []))
+        XCTAssertEqual(CheckoutFolders.of([repo("claude-code", "/a"), repo("codex", "/a")], chosen: nil, runners: runners),
+                       CheckoutFolders(paths: ["/a"], chosen: nil, missing: ["orca"]))
+        XCTAssertEqual(CheckoutFolders.of([], chosen: nil, runners: runners), CheckoutFolders(paths: [], chosen: nil, missing: runners))
+
+        // Two clones, one of them not in Orca: choosing it says so.
+        let two = [repo("orca", "/a", id: "o1"), repo("claude-code", "/a"), repo("claude-code", "/b"), repo("codex", "/a"), repo("codex", "/b")]
+        XCTAssertEqual(CheckoutFolders.of(two, chosen: nil, runners: runners), CheckoutFolders(paths: ["/a", "/b"], chosen: nil, missing: []))
+        XCTAssertEqual(CheckoutFolders.choosing("/a", among: two), ["orca": "o1", "claude-code": "/a", "codex": "/a"])
+        let b = CheckoutFolders.choosing("/b", among: two)
+        XCTAssertEqual(b, ["claude-code": "/b", "codex": "/b"])
+        XCTAssertEqual(CheckoutFolders.of(two, chosen: b, runners: runners), CheckoutFolders(paths: ["/a", "/b"], chosen: "/b", missing: ["orca"]))
+        XCTAssertNil(CheckoutFolders.choosing("", among: two))
+    }
+
+    func testAnEmptyFieldSaysWhatItFollows() {
+        XCTAssertEqual(LaunchSettings.inherited([], none: "~/.claude"), "~/.claude")
+        XCTAssertEqual(LaunchSettings.inherited(["work"], none: "x"), "Same as the space (work)")
+        XCTAssertEqual(LaunchSettings.inherited([""], none: "~/.claude"), "Same as the space (~/.claude)")
+        XCTAssertEqual(LaunchSettings.inherited(["work", "work"], none: "x"), "Same as the space (work)")
+        XCTAssertEqual(LaunchSettings.inherited(["work", ""], none: "x"), "Same as each space")
+    }
+
+    func testARepositoryIsAddedFromWhatIsPasted() {
+        for text in ["acme/api", " acme/api\n", "https://github.com/acme/api", "https://github.com/acme/api.git", "github.com/acme/api/",
+                     "git@github.com:acme/api.git", "https://github.com/acme/api/pull/12", "https://www.github.com/acme/api/tree/main/src"] {
+            XCTAssertEqual(Repository.slug(from: text), "acme/api", text)
+        }
+        for text in ["", "acme", "acme/api/x", "https://github.com/acme", "https://example.com/acme/api"] {
+            XCTAssertNil(Repository.slug(from: text), text)
+        }
+    }
+
+    func testARepositoryIsSetUpByWhatItsSpaceAsksFor() {
+        let deploys = Repository(slug: "acme/api", deployWorkflows: "deploy")
+        var checked = Repository(slug: "acme/web")
+        checked.verifyNotes = "Call /health."
+        XCTAssertTrue(SpaceSetup.isReady(deploys, rule: .workflows))
+        XCTAssertFalse(SpaceSetup.isReady(checked, rule: .workflows))
+        XCTAssertFalse(SpaceSetup.isReady(deploys, rule: .merge))
+        XCTAssertTrue(SpaceSetup.isReady(checked, rule: .merge))
+
+        let empty = Repository(slug: "acme/docs")
+        XCTAssertEqual(RepositoryStanding.of(empty, drafting: false, drafted: false, problem: nil), .empty)
+        XCTAssertEqual(RepositoryStanding.of(empty, drafting: false, drafted: false, problem: "No answer"), .failed("No answer"))
+        XCTAssertEqual(RepositoryStanding.of(deploys, drafting: false, drafted: true, problem: nil), .drafted)
+        XCTAssertEqual(RepositoryStanding.of(deploys, drafting: true, drafted: true, problem: nil), .drafting)
+        XCTAssertEqual(RepositoryStanding.of(deploys, drafting: false, drafted: false, problem: nil), .ready("deploy"))
+    }
+
     func testTheSpaceTextMovesToItsOneDeployingRepository() {
         var one = Project(name: "One")
         one.repositoryKeys = ["acme/api", "acme/docs"]
@@ -109,10 +188,10 @@ final class RepositoryTests: XCTestCase {
     }
 
     func testAVerifierGetsTheSharedRulesThenTheRepositorysOwn() {
-        XCTAssertNil(OperatorProduction.instructions(shared: nil, own: nil, slug: "acme/api"))
-        XCTAssertEqual(OperatorProduction.instructions(shared: "Read only.", own: nil, slug: "acme/api"), "Read only.")
-        XCTAssertEqual(OperatorProduction.instructions(shared: nil, own: "Call /health.", slug: "acme/api"), "Call /health.")
-        XCTAssertEqual(OperatorProduction.instructions(shared: "Read only.", own: "Call /health.", slug: "acme/api"),
+        XCTAssertNil(OperatorProduction.instructions(shared: nil, own: []))
+        XCTAssertEqual(OperatorProduction.instructions(shared: "Read only.", own: []), "Read only.")
+        XCTAssertEqual(OperatorProduction.instructions(shared: nil, own: [("acme/api", "Call /health.")]), "Call /health.")
+        XCTAssertEqual(OperatorProduction.instructions(shared: "Read only.", own: [("acme/api", "Call /health.")]),
                        "Read only.\n\nFor acme/api:\nCall /health.")
     }
 }

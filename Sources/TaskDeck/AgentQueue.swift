@@ -141,12 +141,12 @@ extension AppStore {
             guard self.task(task.id)?.status == column.id else { continue }
             let name = Sessions.worktreeName(ref: task.ref, title: detail?.subject ?? task.title)
             let comment = [task.displayRef, task.title].filter { !$0.isEmpty }.joined(separator: " ")
-            let settings = launchSettings(project, repo: repo)
+            let settings = launchSettings(project, slug: repo.slug)
             do {
                 var session = try await runner.start(SessionLaunch(
-                    repo: repo, name: name, agent: agent(for: project, runner: runner),
+                    repo: repo, name: name, agent: agent(for: project, runner: runner, slug: repo.slug),
                     prompt: Sessions.prompt(task: task, project: project, detail: detail), comment: comment,
-                    home: project?.claudeHome ?? "", githubAccount: settings.account,
+                    home: settings.home, githubAccount: settings.account,
                     unattended: agentQueueSkipPermissions, baseBranch: settings.base))
                 session.queued = true
                 started(session, for: task.id)

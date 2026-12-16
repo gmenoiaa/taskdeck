@@ -26,7 +26,9 @@ enum SyncSchema {
     // 11: `Project.operatorAnswersSessions`, the operator answering this space's sessions.
     // 12: the review requests already told about are synced ("reviews", `ReviewRequests`), with
     //    their two settings (`NotificationSettings.reviewRequests`, `reviewRequestsTeams`).
-    static let current = 12
+    // 13: a repository says which branch its deploy workflows run on, and which GitHub environments
+    //    mean production (`Repository.deployBranch`, `deployEnvironments`).
+    static let current = 13
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

@@ -5,8 +5,8 @@ enum DeployRule: String, CaseIterable, Identifiable {
     case off
     /// As soon as it is merged.
     case merge
-    /// Once every deploy workflow of the repository (`Repository.deployWorkflows`) ran successfully
-    /// on a commit that has the merge.
+    /// Once every deploy workflow and environment of the repository (`Repository.deploySigns`)
+    /// succeeded on a commit that has the merge.
     case workflows
     /// When the user says so on the card.
     case manual
@@ -17,7 +17,7 @@ enum DeployRule: String, CaseIterable, Identifiable {
         switch self {
         case .off: "Do not check after merge"
         case .merge: "In production once merged"
-        case .workflows: "In production after GitHub workflows"
+        case .workflows: "In production after a GitHub deploy"
         case .manual: "In production when I say so"
         }
     }
@@ -77,23 +77,30 @@ struct OperatorVerification: Codable, Equatable {
 
 enum OperatorProduction {
     /// What a verifier is told to check: the space's rules for all its repositories first, then
-    /// the repository's own text; nil when there is neither, and no verifier starts.
-    static func instructions(shared: String?, own: String?, slug: String) -> String? {
-        switch (shared, own) {
-        case (nil, nil): return nil
-        case (let shared?, nil): return shared
-        case (nil, let own?): return own
-        case (let shared?, let own?): return shared + "\n\nFor \(slug):\n" + own
-        }
+    /// each repository's own text; nil when there is neither, and no verifier starts.
+    static func instructions(shared: String?, own: [(slug: String, text: String)]) -> String? {
+        if shared == nil, own.count == 1 { return own[0].text }
+        let parts = [shared].compactMap { $0 } + own.map { "For \($0.slug):\n" + $0.text }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    /// "web#4": a pull request without its owner. A task can have the same number in two repositories.
+    static func name(_ slug: String, _ number: Int) -> String {
+        "\(slug.split(separator: "/").last.map(String.init) ?? slug)#\(number)"
+    }
+
+    static func names(_ deploys: [OperatorDeploy]) -> String {
+        deploys.map { name($0.slug, $0.number) }.joined(separator: ", ")
     }
 
     /// Pull requests merged longer ago than this are not followed when first seen.
     static let newerThan: TimeInterval = 2 * 86400
-    /// How long the workflows are watched for a merge.
-    static let watchFor: TimeInterval = 3 * 86400
+    /// How long a merge's deploy is looked for. Some repositories go to production once a week.
+    static let watchFor: TimeInterval = 10 * 86400
     /// A followed merge is forgotten after this, with its ticket's comments.
     static let keepFor: TimeInterval = 14 * 86400
-    static let workflowEvery: TimeInterval = 5 * 60
+    /// How often GitHub is asked about one merge: less once it waited a day for its release.
+    static func lookEvery(waited: TimeInterval) -> TimeInterval { waited < 86400 ? 5 * 60 : 30 * 60 }
     static let ticketEvery: TimeInterval = 30 * 60
     /// Verifications of one merge, retries included.
     static let attempts = 3
@@ -113,12 +120,21 @@ enum OperatorProduction {
         return latest
     }
 
-    /// The verifier's first message: the ticket, the merged pull request and the user's own
-    /// instructions for checking production. Never the task's notes.
-    static func prompt(task: TaskItem, project: Project?, detail: TicketDetail?, pullRequest: TaskPullRequest,
-                       mergeCommit: String?, deployedVia: String?, instructions: String, runsCommands: Bool) -> String {
+    /// One merge a verifier checks.
+    struct Merged {
+        var pullRequest: TaskPullRequest
+        var commit: String?
+        var via: String?
+    }
+
+    /// The verifier's first message: the ticket, the merged pull requests and the user's own
+    /// instructions for checking production. Never the task's notes. `others` are the task's
+    /// pull requests this check is not about, each with where it stands.
+    static func prompt(task: TaskItem, project: Project?, detail: TicketDetail?, merges: [Merged], others: [String] = [],
+                       instructions: String, runsCommands: Bool) -> String {
+        let several = merges.count > 1
         var parts = ["""
-            You are a verifier for the TaskDeck operator. The pull request below was merged and is \
+            You are a verifier for the TaskDeck operator. The \(several ? "pull requests below were merged and are" : "pull request below was merged and is") \
             deployed. Find out whether the change works in production, as the ticket asked. Change \
             nothing: no edits, commits, branches, pull requests, deploys, reverts or ticket comments, \
             and no request that writes anything in production.\(runsCommands ? " Run only commands that read." : " You are in read-only mode: if a check needs a command you cannot run, say so.")
@@ -133,16 +149,25 @@ enum OperatorProduction {
             if !task.url.isEmpty { lines.append("Link: \(task.url)") }
             parts.append("<ticket>\n\(lines.joined(separator: "\n"))\n</ticket>")
         }
-        var pr = "The merged pull request: #\(pullRequest.number) in \(pullRequest.slug)"
-        if let title = pullRequest.title { pr += ", “\(title)”" }
-        if let url = pullRequest.url { pr += ", \(url.absoluteString)" }
-        if let mergeCommit { pr += ". Merge commit: \(mergeCommit)" }
-        if let deployedVia { pr += ". Taken as deployed because of: \(deployedVia)" }
-        parts.append(pr + ".")
+        let lines = merges.map { merge in
+            let pr = merge.pullRequest
+            var line = "#\(pr.number) in \(pr.slug)"
+            if let title = pr.title { line += ", “\(title)”" }
+            if let url = pr.url { line += ", \(url.absoluteString)" }
+            if let commit = merge.commit { line += ". Merge commit: \(commit)" }
+            if let via = merge.via { line += ". Taken as deployed because of: \(via)" }
+            return line + "."
+        }
+        parts.append(several ? "The merged pull requests, which together make the change:\n" + lines.map { "- " + $0 }.joined(separator: "\n")
+                     : "The merged pull request: " + lines.joined())
+        if !others.isEmpty {
+            parts.append("Other pull requests of the same ticket, not part of this check. Do not count what they would add as broken:\n"
+                         + others.map { "- " + $0 }.joined(separator: "\n"))
+        }
         parts.append("How to check this space's changes in production, as the user wrote it:\n<instructions>\n\(instructions)\n</instructions>")
         parts.append("""
-            First make sure the merge commit is what runs in production; if it is not yet, say so and stop. \
-            Then check what the ticket asked for. Write your findings as your final message, in plain \
+            First make sure \(several ? "every merge commit above" : "the merge commit") is in what runs in production; if \(several ? "one" : "it") is not yet, say \(several ? "which" : "so") and stop. \
+            Then check what the ticket asked for\(several ? ", with the pull requests working together" : ""). Write your findings as your final message, in plain \
             text: do not wait for a plan to be approved, there is nothing to approve. Say what you \
             checked and what you saw, in a few short paragraphs, and end with exactly these three lines:
             DEPLOYED: YES, NO or UNKNOWN
@@ -167,40 +192,92 @@ enum OperatorProduction {
     }
 }
 
-/// What `list` and `show` say about a task's latest merge on its way to production.
+/// What `list` and `show` say about a task on its way to production: every merge followed, and
+/// the task as a whole. A task's change is often several pull requests in several repositories,
+/// so one of them in production says little while another is still open.
 struct BoardProduction: Codable, Equatable {
-    var pullRequest: Int
-    var mergedAt: Date
-    /// "waiting for deploy", "deploy not seen", "deployed", "verifying", or the verdict.
-    var state: String
-    var deployedAt: Date?
-    var via: String?
-    var verdict: VerifyVerdict?
-    var reason: String?
-    /// The latest verifier's answer; only `show` sends it.
-    var answer: String?
+    struct Merge: Codable, Equatable, Identifiable {
+        var repository: String
+        var pullRequest: Int
+        var mergedAt: Date
+        var state: State
+        var deployedAt: Date?
+        var via: String?
+        var verdict: VerifyVerdict?
+        var reason: String?
+        /// Its repository names no deploy workflow, so only the user can say it is deployed.
+        var onlyUserKnows: Bool?
+        /// The latest verifier's answer; only `show` sends it, on the newest merge that verifier checked.
+        var answer: String?
+
+        var name: String { OperatorProduction.name(repository, pullRequest) }
+        /// `TaskPullRequest.id`.
+        var id: String { "\(repository.lowercased())#\(pullRequest)" }
+    }
+
+    enum State: String, Codable {
+        case waitingForPullRequests = "waiting for pull requests"
+        case waitingForDeploy = "waiting for deploy"
+        case notSeen = "deploy not seen"
+        case deployed
+        case verifying
+        case verifierDone = "verifier done"
+        case passed, failed, unclear
+    }
+
+    /// The task as a whole.
+    var state: State
+    /// What is left before the whole change is in production, one line each; empty when nothing is.
+    var waitingFor: [String]
+    /// Newest first.
+    var merges: [Merge]
+
+    /// `open` are the task's open pull requests. What needs a look comes first, then what is
+    /// missing: a merge that passed does not stand for a task with another pull request open.
+    init(merges: [Merge], open: [TaskPullRequest]) {
+        self.merges = merges.sorted { $0.mergedAt > $1.mergedAt }
+        let undeployed = self.merges.filter { $0.deployedAt == nil }
+        waitingFor = open.map { "\(OperatorProduction.name($0.slug, $0.number)) is \($0.draft == true ? "a draft" : "open")" }
+            + undeployed.map { merge in
+                merge.state == .notSeen ? "\(merge.name) is merged, but its deploy was not seen"
+                    : merge.onlyUserKnows == true ? "\(merge.name) is merged; its repository has no deploy workflow or environment set, so only the user can mark it deployed"
+                    : "\(merge.name) is merged, not in production yet"
+            }
+        let states = merges.map(\.state)
+        if let first = [State.failed, .verifying, .unclear].first(where: states.contains) { state = first }
+        else if !open.isEmpty { state = .waitingForPullRequests }
+        else if let first = [State.waitingForDeploy, .notSeen, .verifierDone, .deployed].first(where: states.contains) { state = first }
+        else { state = .passed }
+    }
 }
 
 extension AppStore {
-    /// The workflows that deploy a repository.
-    func workflowNames(for slug: String) -> [String] { repository(slug)?.workflowNames ?? [] }
+    /// The workflows and environments that show a repository's merges in production.
+    func deploySigns(for slug: String) -> [String] { repository(slug)?.deploySigns ?? [] }
 
-    /// The verification instructions for a repository: the space's shared rules, then the repository's own.
-    func verifyText(_ project: Project, for slug: String) -> String? {
-        OperatorProduction.instructions(shared: project.verifyText, own: repository(slug)?.notes, slug: slug)
+    /// Looks again for deploys it stopped looking for, after the repository says elsewhere to look.
+    func watchDeploysAgain(slug: String) {
+        let key = Repository.key(slug)
+        guard operatorState.deploys.contains(where: { Repository.key($0.slug) == key && $0.deployedAt == nil }) else { return }
+        setOperatorState { state in
+            for i in state.deploys.indices where Repository.key(state.deploys[i].slug) == key && state.deploys[i].deployedAt == nil {
+                state.deploys[i].gaveUp = nil
+                state.deploys[i].checkedAt = nil
+            }
+        }
     }
 
-    /// The merge the card stands for: the one something last happened to (a verdict, a verifier,
-    /// a deploy, the merge), so a task with pull requests in several repositories shows the one
-    /// being checked rather than the newest merge.
-    func latestDeploy(of task: UUID) -> OperatorDeploy? {
-        operatorState.deploys.filter { $0.task == task }.max { activity($0) < activity($1) }
+    /// The verification instructions for a check: the space's shared rules, then each repository's own.
+    func verifyText(_ project: Project, for slugs: [String]) -> String? {
+        var seen = Set<String>()
+        let own = slugs.filter { seen.insert(Repository.key($0)).inserted }
+            .compactMap { slug in repository(slug)?.notes.map { (slug: slug, text: $0) } }
+        return OperatorProduction.instructions(shared: project.verifyText, own: own)
     }
 
-    private func activity(_ deploy: OperatorDeploy) -> Date {
-        let verdict = operatorState.verifications.last { $0.pullRequest == deploy.pullRequest }?.at
-        let verifier = operatorState.scouts.last { $0.pullRequest == deploy.pullRequest }?.startedAt
-        return [verdict, verifier, deploy.deployedAt, deploy.mergedAt].compactMap { $0 }.max() ?? deploy.mergedAt
+    /// The task's merges followed here, newest first.
+    func deploys(of task: UUID) -> [OperatorDeploy] {
+        operatorState.deploys.filter { $0.task == task }.sorted { $0.mergedAt > $1.mergedAt }
     }
 
     func verification(of deploy: OperatorDeploy) -> OperatorVerification? {
@@ -208,21 +285,31 @@ extension AppStore {
     }
 
     func verifier(of deploy: OperatorDeploy) -> OperatorScout? {
-        operatorState.scouts.last { $0.pullRequest == deploy.pullRequest }
+        operatorState.scouts.last { $0.checks.contains(deploy.pullRequest) }
     }
 
     func boardProduction(_ task: TaskItem, detailed: Bool) -> BoardProduction? {
-        guard let deploy = latestDeploy(of: task.id) else { return nil }
-        let verdict = verification(of: deploy)
-        let verifier = verifier(of: deploy)
-        let state: String
-        if let verdict { state = verdict.verdict.rawValue }
-        else if verifier?.running == true { state = "verifying" }
-        else if deploy.deployedAt != nil { state = verifier == nil ? "deployed" : "verifier done" }
-        else { state = deploy.gaveUp == true ? "deploy not seen" : "waiting for deploy" }
-        return BoardProduction(pullRequest: deploy.number, mergedAt: deploy.mergedAt, state: state, deployedAt: deploy.deployedAt,
-                               via: deploy.via, verdict: verdict?.verdict, reason: verdict?.reason,
-                               answer: detailed ? verifier?.answer : nil)
+        let deploys = deploys(of: task.id)
+        guard !deploys.isEmpty else { return nil }
+        let byWorkflows = project(task.projectId)?.deploy == .workflows
+        var answered = Set<UUID>()
+        let merges = deploys.map { deploy in
+            let verdict = verification(of: deploy)
+            let verifier = verifier(of: deploy)
+            let state: BoardProduction.State
+            // A merge being checked again is told as such, whatever the last check found.
+            if verifier?.running == true { state = .verifying }
+            else if let verdict { state = verdict.verdict == .passed ? .passed : verdict.verdict == .failed ? .failed : .unclear }
+            else if deploy.deployedAt != nil { state = verifier == nil ? .deployed : .verifierDone }
+            else { state = deploy.gaveUp == true ? .notSeen : .waitingForDeploy }
+            let answer = detailed ? verifier.flatMap { answered.insert($0.id).inserted ? $0.answer : nil } : nil
+            return BoardProduction.Merge(
+                repository: deploy.slug, pullRequest: deploy.number, mergedAt: deploy.mergedAt, state: state,
+                deployedAt: deploy.deployedAt, via: deploy.via, verdict: verdict?.verdict, reason: verdict?.reason,
+                onlyUserKnows: deploy.deployedAt == nil && (!byWorkflows || deploySigns(for: deploy.slug).isEmpty) ? true : nil,
+                answer: answer)
+        }
+        return BoardProduction(merges: merges, open: task.pullRequestList.filter(\.isOpen))
     }
 
     /// Follows merges in spaces that check production: notes new ones, asks GitHub whether the
@@ -249,13 +336,16 @@ extension AppStore {
             }
         }
         if deploys != operatorState.deploys { setOperatorState { $0.deploys = deploys } }
-        for (deploy, task) in news { tellDeployed(deploy, task: task) }
+        // A task's merges seen at once are one piece of news.
+        for (id, found) in Dictionary(grouping: news, by: { $0.1.id }) {
+            if let task = task(id) { tellDeployed(found.map(\.0), task: task) }
+        }
 
         let due = deploys.filter { deploy in
             guard deploy.deployedAt == nil, deploy.gaveUp != true, let task = task(deploy.task),
                   let project = project(task.projectId), project.deploy == .workflows,
-                  !workflowNames(for: deploy.slug).isEmpty else { return false }
-            return now.timeIntervalSince(deploy.checkedAt ?? .distantPast) >= OperatorProduction.workflowEvery
+                  !deploySigns(for: deploy.slug).isEmpty else { return false }
+            return now.timeIntervalSince(deploy.checkedAt ?? .distantPast) >= OperatorProduction.lookEvery(waited: now.timeIntervalSince(deploy.mergedAt))
         }
         let tickets = operatorTasks.filter { task in
             guard deploys.contains(where: { $0.task == task.id }), let project = project(task.projectId),
@@ -266,7 +356,7 @@ extension AppStore {
         deployChecking = true
         Task {
             defer { deployChecking = false }
-            for deploy in due { await checkWorkflows(deploy) }
+            for deploy in due { await checkDeploy(deploy) }
             for task in tickets {
                 ticketsCheckedAt[task.id] = Date()
                 guard let project = project(task.projectId),
@@ -276,23 +366,16 @@ extension AppStore {
         }
     }
 
-    private func checkWorkflows(_ deploy: OperatorDeploy) async {
+    private func checkDeploy(_ deploy: OperatorDeploy) async {
         guard let task = task(deploy.task), let project = project(task.projectId) else { return }
-        let account = task.pullRequestList.first { $0.id == deploy.pullRequest }?.account ?? project.githubAccount
+        let account = task.pullRequestList.first { $0.id == deploy.pullRequest }?.account ?? gitHubAccount(project, slug: deploy.slug)
         let merge = await GitHub.mergeCommit(slug: deploy.slug, number: deploy.number, account: account)
         let commit = merge?.sha ?? deploy.mergeCommit
-        var runs: [String: [GitHub.WorkflowRun]] = [:]
-        var known: [String: Bool] = [:]
-        if let merge {
-            for name in workflowNames(for: deploy.slug) {
-                guard let list = await GitHub.successfulRuns(slug: deploy.slug, workflow: name, branch: merge.base, account: account) else { runs = [:]; break }
-                runs[name] = list
-                for run in list where run.createdAt >= deploy.mergedAt && known[run.headSha] == nil {
-                    known[run.headSha] = await GitHub.contains(slug: deploy.slug, head: run.headSha, commit: merge.sha, account: account)
-                }
-            }
+        var at: Date?
+        if let merge, let repository = repository(deploy.slug),
+           let signs = await GitHub.deploys(of: repository, base: merge.base, account: account) {
+            at = await GitHub.deployedAt(slug: deploy.slug, signs: signs, commit: merge.sha, mergedAt: deploy.mergedAt, account: account)
         }
-        let at = merge == nil ? nil : OperatorProduction.deployed(runs: runs, mergedAt: deploy.mergedAt) { known[$0] ?? nil }
         let gaveUp = at == nil && Date().timeIntervalSince(deploy.mergedAt) > OperatorProduction.watchFor
         var updated: OperatorDeploy?
         setOperatorState { state in
@@ -301,42 +384,52 @@ extension AppStore {
             state.deploys[i].mergeCommit = commit
             if let at {
                 state.deploys[i].deployedAt = at
-                state.deploys[i].via = workflowNames(for: deploy.slug).joined(separator: ", ")
+                state.deploys[i].via = deploySigns(for: deploy.slug).joined(separator: ", ")
             } else if gaveUp {
                 state.deploys[i].gaveUp = true
             }
             updated = state.deploys[i]
         }
-        if at != nil, let updated { tellDeployed(updated, task: task) }
+        if at != nil, let updated { tellDeployed([updated], task: task) }
         if gaveUp {
-            logOperator(.board, "No deploy of #\(deploy.number) seen in \(workflowNames(for: deploy.slug).joined(separator: ", ")) within three days; stopped looking.", task: task.id)
+            logOperator(.board, "No deploy of #\(deploy.number) seen in \(deploySigns(for: deploy.slug).joined(separator: ", ")) within ten days; stopped looking.", task: task.id)
         }
     }
 
-    /// The user says the merge is in production (`DeployRule.manual`, or workflows that missed it).
-    func markDeployed(_ pullRequest: String) {
-        guard let i = operatorState.deploys.firstIndex(where: { $0.pullRequest == pullRequest }),
-              operatorState.deploys[i].deployedAt == nil else { return }
+    /// The user says these merges of one task are in production (`DeployRule.manual`, or
+    /// workflows that missed them).
+    func markDeployed(_ pullRequests: [String]) {
+        let wanted = operatorState.deploys.filter { pullRequests.contains($0.pullRequest) && $0.deployedAt == nil }
+        guard let first = wanted.first else { return }
+        let ids = Set(wanted.map(\.pullRequest))
         setOperatorState { state in
-            state.deploys[i].deployedAt = Date()
-            state.deploys[i].via = "you"
-            state.deploys[i].gaveUp = nil
+            for i in state.deploys.indices where ids.contains(state.deploys[i].pullRequest) {
+                state.deploys[i].deployedAt = Date()
+                state.deploys[i].via = "you"
+                state.deploys[i].gaveUp = nil
+            }
         }
-        let deploy = operatorState.deploys[i]
-        if let task = task(deploy.task) {
-            logOperator(.board, "You marked #\(deploy.number) as deployed.", task: task.id)
-            tellDeployed(deploy, task: task)
-        }
+        guard let task = task(first.task) else { return }
+        logOperator(.board, "You marked \(OperatorProduction.names(wanted)) as deployed.", task: task.id)
+        tellDeployed(deploys(of: task.id).filter { ids.contains($0.pullRequest) }, task: task)
     }
 
-    private func tellDeployed(_ deploy: OperatorDeploy, task: TaskItem) {
-        let verifies = project(task.projectId).map { verifyText($0, for: deploy.slug) != nil } ?? false
+    private func tellDeployed(_ deploys: [OperatorDeploy], task: TaskItem) {
+        guard !deploys.isEmpty else { return }
+        let toCheck = self.deploys(of: task.id).filter { $0.deployedAt != nil && verification(of: $0)?.verdict != .passed }
+        let verifies = project(task.projectId).map { verifyText($0, for: toCheck.map(\.slug)) != nil } ?? false
+        let waiting = boardProduction(task, detailed: false)?.waitingFor ?? []
+        let named = deploys.map { "\(OperatorProduction.name($0.slug, $0.number)) (\($0.via ?? "deployed"))" }.joined(separator: ", ")
+        let next = !waiting.isEmpty ? "The task is not all in production yet: \(waiting.joined(separator: "; ")). Wait for that before `verify`."
+            : verifies ? "Nothing else of the task is on its way: check it with `verify`."
+            : "Nothing else of the task is on its way. The space has no instructions for checking it."
         operatorEvents.add(.deployed, task: BoardTaskRef(id: task.id, ref: task.displayRef, title: task.title),
-                           detail: "Pull request #\(deploy.number) is in production (\(deploy.via ?? "deployed"))."
-                            + (verifies ? " Check it with `verify`." : " The space has no instructions for checking it."))
+                           detail: "In production: \(named). \(next)")
     }
 
-    /// `board verify`: starts a verifier for the task's deployed merge.
+    /// `board verify`: starts one verifier for everything of the task that is in production and did
+    /// not pass a check yet. Refused while part of the change is missing, since what the ticket asked
+    /// for cannot work yet; with a number, that one merge is checked by itself.
     func startVerifier(_ task: TaskItem, number: Int?) async -> BoardReply {
         guard OperatorScouts.enabled else {
             return .failure("Scout and verifier sessions are off on this Mac (Settings, Agents, Operator).")
@@ -345,25 +438,38 @@ extension AppStore {
         guard let project, project.deploy != .off else {
             return .failure("This space does not check production after merge (Edit space, After merge).")
         }
-        let deploys = operatorState.deploys.filter { $0.task == task.id }
-        let found = number.map { n in deploys.last { $0.number == n } }
-            ?? deploys.filter { $0.deployedAt != nil && verification(of: $0) == nil }.max { $0.mergedAt < $1.mergedAt }
-        guard let deploy = found else {
-            return .failure(number.map { "#\($0) is not a merge this Mac follows." } ?? "The task has no deployed merge waiting to be checked.")
+        let deploys = deploys(of: task.id)
+        let targets: [OperatorDeploy]
+        if let number {
+            guard let deploy = deploys.first(where: { $0.number == number }) else { return .failure("#\(number) is not a merge this Mac follows.") }
+            guard deploy.deployedAt != nil else { return .failure("#\(number) is not in production yet. Wait for the deployed news.") }
+            targets = [deploy]
+        } else {
+            let waiting = boardProduction(task, detailed: false)?.waitingFor ?? []
+            guard waiting.isEmpty else {
+                return .failure("The task is not all in production yet: \(waiting.joined(separator: "; ")). Wait for it, or check one merge by itself with --pr when it can be judged alone.")
+            }
+            targets = deploys.filter { verification(of: $0)?.verdict != .passed }
+            guard !targets.isEmpty else { return .failure("The task has no deployed merge waiting to be checked.") }
         }
-        guard deploy.deployedAt != nil else {
-            return .failure("#\(deploy.number) is not in production yet. Wait for the deployed news.")
+        let names = OperatorProduction.names(targets)
+        let ids = targets.map(\.pullRequest)
+        let merges = targets.compactMap { deploy in
+            task.pullRequestList.first { $0.id == deploy.pullRequest }
+                .map { OperatorProduction.Merged(pullRequest: $0, commit: deploy.mergeCommit, via: deploy.via) }
         }
-        guard let pr = task.pullRequestList.first(where: { $0.id == deploy.pullRequest }) else { return .failure("The task no longer lists #\(deploy.number).") }
-        guard let instructions = verifyText(project, for: pr.slug) else {
-            return .failure("This space has no instructions for checking \(pr.slug) in production (Edit space, After merge).")
+        guard merges.count == targets.count else { return .failure("The task no longer lists all of \(names).") }
+        guard let instructions = verifyText(project, for: targets.map(\.slug)) else {
+            return .failure("This space has no instructions for checking \(names) in production (Edit space, After merge).")
         }
-        let earlier = operatorState.scouts.filter { $0.pullRequest == deploy.pullRequest }
-        guard !earlier.contains(where: \.running), !scoutStarting.contains(task.id) else {
-            return .failure("A verifier is already checking #\(deploy.number). Wait for its verifyDone news.")
+        let verifiers = operatorState.scouts.filter { $0.task == task.id && $0.isVerifier }
+        guard !verifiers.contains(where: \.running), !scoutStarting.contains(task.id) else {
+            return .failure("A verifier is already checking this task. Wait for its verifyDone news.")
         }
-        guard earlier.count < OperatorProduction.attempts else {
-            return .failure("#\(deploy.number) was verified \(earlier.count) times already. Give your verdict, or escalate.")
+        // Counted on the whole set: a new merge, as a fix for a failed one, can be checked again.
+        let earlier = verifiers.filter { Set(ids).isSubset(of: $0.checks) }.count
+        guard earlier < OperatorProduction.attempts else {
+            return .failure("\(names) was verified \(earlier) times already. Give your verdict, or escalate.")
         }
         let limit = OperatorScouts.limit
         guard runningScouts.count + scoutStarting.count < limit else {
@@ -383,9 +489,13 @@ extension AppStore {
         } catch {
             return .failure("\(runner.label) did not list its repositories: \(error.localizedDescription)")
         }
-        guard let repo = spaceRepos(project, among: repos).first(where: { $0.slug?.caseInsensitiveCompare(pr.slug) == .orderedSame })
-                ?? repos.first(where: { $0.slug?.caseInsensitiveCompare(pr.slug) == .orderedSame }) else {
-            return .failure("\(runner.label) has no checkout of \(pr.slug).")
+        // One checkout, of the newest merge whose repository the runner has; the others are read on GitHub.
+        func checkout(_ slug: String) -> SessionRepo? {
+            let same: (SessionRepo) -> Bool = { $0.slug?.caseInsensitiveCompare(slug) == .orderedSame }
+            return spaceRepos(project, among: repos).first(where: same) ?? repos.first(where: same)
+        }
+        guard let repo = targets.lazy.compactMap({ checkout($0.slug) }).first else {
+            return .failure("\(runner.label) has no checkout of \(Set(targets.map(\.slug)).sorted().joined(separator: " or ")).")
         }
         var detail: TicketDetail?
         if TicketFetcher.canFetch(project: project, task: task) {
@@ -393,48 +503,62 @@ extension AppStore {
             if let detail { received(detail, for: task.id) }
         }
         let commands = project.verifierMayRunCommands
-        let prompt = OperatorProduction.prompt(task: task, project: project, detail: detail, pullRequest: pr,
-                                               mergeCommit: deploy.mergeCommit, deployedVia: deploy.via,
+        let others = task.pullRequestList.filter { pr in !ids.contains(pr.id) && (pr.isOpen || deploys.contains { $0.pullRequest == pr.id }) }
+            .map { pr in
+                let deploy = deploys.first { $0.pullRequest == pr.id }
+                let stands = pr.isOpen ? "still open" : deploy?.deployedAt == nil ? "merged, not in production yet" : "merged and in production"
+                return "#\(pr.number) in \(pr.slug)\(pr.title.map { ", “\($0)”" } ?? ""): \(stands)"
+            }
+        let prompt = OperatorProduction.prompt(task: task, project: project, detail: detail, merges: merges, others: others,
                                                instructions: instructions, runsCommands: commands)
+        let settings = launchSettings(project, slug: repo.slug)
         let session: AgentSession
         do {
             session = try await runner.start(SessionLaunch(
-                repo: repo, name: OperatorProduction.sessionName(), agent: agent(for: project, runner: runner), prompt: prompt,
-                comment: "TaskDeck verifier: \(Self.label(task))", home: project.claudeHome ?? "",
-                githubAccount: launchSettings(project, repo: repo).account, unattended: commands && agentQueueSkipPermissions, readOnly: !commands))
+                repo: repo, name: OperatorProduction.sessionName(), agent: agent(for: project, runner: runner, slug: repo.slug), prompt: prompt,
+                comment: "TaskDeck verifier: \(Self.label(task))", home: settings.home,
+                githubAccount: settings.account, unattended: commands && agentQueueSkipPermissions, readOnly: !commands))
         } catch {
             return .failure("\(runner.label) could not start the verifier: \(error.localizedDescription)")
         }
-        let verifier = OperatorScout(task: task.id, question: "Check #\(pr.number) in production", session: session,
-                                     ticket: ticketStamp(task), pullRequest: pr.id, prNumber: pr.number)
+        let verifier = OperatorScout(task: task.id, question: "Check \(names) in production", session: session,
+                                     ticket: ticketStamp(task), pullRequest: ids[0], prNumber: targets[0].number, pullRequests: ids)
         setOperatorState { $0.scouts.append(verifier) }
-        let entry = logOperator(.board, "Started a \(commands ? "" : "read-only ")verifier for #\(pr.number) of “\(Self.label(task))” in \(repo.name).", task: task.id)
+        let entry = logOperator(.board, "Started a \(commands ? "" : "read-only ")verifier for \(names) of “\(Self.label(task))” in \(repo.name).", task: task.id)
         guard let updated = self.task(task.id) else { return .failure("The task went away.") }
         return BoardReply(ok: true, task: boardTask(updated, detailed: false), logged: entry)
     }
 
-    /// `board verified`: the operator's verdict on a merge in production.
+    /// `board verified`: the operator's verdict on what the last verifier checked, or on one merge
+    /// with a number.
     func recordVerification(_ task: TaskItem, verdict: VerifyVerdict, reason: String, number: Int?, choices: [String] = []) async -> BoardReply {
         let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure("Say why, in a sentence or two.") }
-        let deploys = operatorState.deploys.filter { $0.task == task.id }
-        let found = number.map { n in deploys.last { $0.number == n } }
-            ?? operatorState.scouts.last(where: { $0.task == task.id && $0.pullRequest != nil })
-                .flatMap { v in deploys.last { $0.pullRequest == v.pullRequest } }
-            ?? deploys.filter { $0.deployedAt != nil }.max { $0.mergedAt < $1.mergedAt }
-        guard let deploy = found else { return .failure("The task has no merge this Mac follows.") }
-        guard deploy.deployedAt != nil else { return .failure("#\(deploy.number) is not in production yet.") }
-        let mark = OperatorVerification(task: task.id, pullRequest: deploy.pullRequest, number: deploy.number,
-                                        verdict: verdict, reason: String(text.prefix(600)))
+        let deploys = deploys(of: task.id)
+        let judged: [OperatorDeploy]
+        if let number {
+            judged = deploys.filter { $0.number == number }.prefix(1).map { $0 }
+        } else if let verifier = operatorState.scouts.last(where: { $0.task == task.id && $0.isVerifier }) {
+            judged = deploys.filter { verifier.checks.contains($0.pullRequest) }
+        } else {
+            judged = deploys.filter { $0.deployedAt != nil && verification(of: $0) == nil }
+        }
+        guard !judged.isEmpty else { return .failure(number.map { "#\($0) is not a merge this Mac follows." } ?? "The task has no merge this Mac follows that is waiting for a verdict.") }
+        let names = OperatorProduction.names(judged)
+        guard judged.allSatisfy({ $0.deployedAt != nil }) else { return .failure("\(names) is not in production yet.") }
+        let reasonKept = String(text.prefix(600))
+        let marks = judged.map {
+            OperatorVerification(task: task.id, pullRequest: $0.pullRequest, number: $0.number, verdict: verdict, reason: reasonKept)
+        }
         setOperatorState { state in
-            state.verifications = Array((state.verifications + [mark]).suffix(200))
+            state.verifications = Array((state.verifications + marks).suffix(200))
         }
         let choices = verdict == .failed ? ((try? OperatorChoices.clean(choices).get()) ?? []) : []
-        let entry = logOperator(.board, "Production check of #\(deploy.number) for “\(Self.label(task))”: \(verdict.rawValue). \(mark.reason)\(OperatorChoices.logged(choices))", task: task.id)
+        let entry = logOperator(.board, "Production check of \(names) for “\(Self.label(task))”: \(verdict.rawValue). \(reasonKept)\(OperatorChoices.logged(choices))", task: task.id)
         if verdict == .failed {
             sendOperatorNotice(.failed, title: "Failed in production", subtitle: Self.label(task),
-                               body: "Pull request #\(deploy.number): \(mark.reason)", task: task.id, space: task.projectId,
-                               link: task.pullRequestList.first { $0.id == deploy.pullRequest }?.url, choices: choices)
+                               body: "\(names): \(reasonKept)", task: task.id, space: task.projectId,
+                               link: task.pullRequestList.first { $0.id == judged[0].pullRequest }?.url, choices: choices)
         }
         await removeFinishedScouts(of: task.id)
         guard let updated = self.task(task.id) else { return .failure("The task went away.") }

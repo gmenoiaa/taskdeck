@@ -135,7 +135,7 @@ extension AppStore {
     }
 
     /// Does here what the sheet does on the Mac it was filled in on, with this Mac's settings for
-    /// the space: its Claude home, its GitHub account, its repositories.
+    /// the repository and the space: the Claude home, the GitHub account, the checkouts.
     private func start(_ request: SessionRequest, for task: TaskItem) async throws -> (AgentSession, String) {
         let project = project(task.projectId)
         guard let runner = Runners.find(request.runner), runner.isAvailable else {
@@ -148,25 +148,24 @@ extension AppStore {
         guard let agent = runner.agents.first(where: { $0.id == request.agent }) else {
             throw ToolFailure.failed("\(runner.label) on \(machineName) cannot start \(AgentKind.label(request.agent)).")
         }
-        let account = project?.githubAccount ?? ""
         let repos = try await runner.repos()
         var repo = Self.repository(named: request.repoName, slug: request.repoSlug, among: repos)
         if repo == nil, request.clone, let slug = request.repoSlug {
             let owned = project.map { p in repos.filter(p.owns) } ?? []
             let parent = Sessions.usualParent(of: owned.isEmpty ? repos : owned) ?? "~"
-            repo = try await Sessions.cloneRepository(slug: slug, into: parent, account: account, runner: runner)
+            repo = try await Sessions.cloneRepository(slug: slug, into: parent, account: launchSettings(project, slug: slug).account, runner: runner)
         }
         guard let repo else {
             throw ToolFailure.failed("\(runner.label) on \(machineName) does not have \(request.repoSlug ?? request.repoName).")
         }
-        let settings = launchSettings(project, repo: repo)
+        let settings = launchSettings(project, slug: repo.slug)
         var base = settings.base
         if let number = request.pullRequest {
             base = try await GitHub.fetchPullRequest(number, in: repo.path, account: settings.account)
         }
         var session = try await runner.start(SessionLaunch(
             repo: repo, name: request.name, agent: agent, prompt: request.prompt, comment: request.comment,
-            home: project?.claudeHome ?? "", githubAccount: settings.account, baseBranch: base))
+            home: settings.home, githubAccount: settings.account, baseBranch: base))
         session.request = request.id
         return (session, repo.id)
     }

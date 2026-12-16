@@ -201,16 +201,35 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   waiting item gets its buttons there too.
 - After a merge (`OperatorProduction.swift`), a space with `Project.deployRule` has its merged pull
   requests followed to production on the Mac running the operator (`OperatorState.deploys`, never
-  synced): at merge, once every workflow in the repository's `Repository.deployWorkflows` succeeded on a commit containing the
-  merge (`gh run list` and the compare API, read only), or when the user presses Mark Deployed.
-  That is the `deployed` news; `board verify` then starts a verifier, which is an `OperatorScout`
-  with `pullRequest` set (same limit, same cleanup, `verify-…` worktree) and the user's
-  instructions: the space's `verifyInstructions` (shared by its repositories), then the repository's own
+  synced): at merge, once every one of the repository's `Repository.deploySigns` succeeded on a
+  commit containing the merge (read only, `GitHub.deploys` and `deployedAt`), or when the user
+  presses Mark Deployed. The signs are its `deployWorkflows`, run on `deployBranch` (the branch
+  merged into when empty; "prod-*" for release tags), and its `deployEnvironments`, GitHub
+  deployment environments, which is how Vercel shows up. A repository with neither is followed
+  too, but only the user can mark its merges. A deploy is looked for during ten days.
+  That is the `deployed` news. Production is a state of the whole task, never of one merge
+  (`BoardProduction`: every followed merge, the task's open pull requests and `waitingFor`), since
+  a ticket is often several pull requests in several repositories: the card's chip, the news and
+  `board verify` all read that. `board verify` is refused while something is missing (`--pr` checks
+  one merge alone) and starts one verifier for every merge that did not pass yet, which is an
+  `OperatorScout` with `pullRequest` and `pullRequests` set (same limit, same cleanup, `verify-…`
+  worktree) and the user's instructions: the space's `verifyInstructions` (shared by its repositories), then each repository's own
   `Repository.verifyNotes`, with no verifier when both are empty. It is read-only unless
   `verifierRunsCommands` at `OperatorLevel.work`.
-  `board verified` records the verdict on the card, and `failed` sends an `operator` notice. The
+  `board verified` records the verdict on every merge that verifier checked, and `failed` sends an `operator` notice. The
   tickets of followed merges are read again every half hour, so new comments come as
   `ticketComment`.
+- Claude drafts a repository's production settings (`RepositorySetup.swift`, Repositories window):
+  `GitHub.facts` reads its workflows, runs, deployments, readme and deploy documents through `gh`
+  (never a file `isPrivate` names, and lines that look like secrets are left out), one
+  `ClaudeCode.ask` on the Claude login of the first space that lists it answers, names GitHub does
+  not know are dropped, and the draft is tried on six recent merges. Drafts live in memory
+  (`AppStore.repositoryDrafts`) and nothing is saved until the user takes one: a wrong sign would
+  tell the operator that a merge is live when it is not. Keep it that way for anything new it drafts.
+- The Repositories window (`RepositoriesView.swift`) lists them by space and opens on an overview
+  (`RepositoryOverview.swift`): per space, how many have what its deploy rule needs
+  (`SpaceSetup.isReady`), and the buttons that draft the rest and review the drafts. Adding is the
+  toolbar's + menu; using or discarding a draft goes on to the next one.
 - "Keep this Mac awake" (`KeepAwake.swift`) is per Mac, in `UserDefaults`: an idle-sleep assertion
   held whenever the app is open, or only while a ticked rule holds (a session of this Mac working
   or monitoring, a task waiting in the agents' column for this Mac). `applyKeepAwake` runs every
@@ -275,8 +294,9 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   ticket's assignees, never replacing them.
 - Agent sessions run through a `SessionRunner` (`Sessions.swift`); Orca is `OrcaRunner` (`Orca.swift`).
   Views and the store go through the runner or `Runners`, never a runner type directly, and hide what
-  a runner's `capabilities` lack. The runner and the agent resolve session, then space
-  (`Project.sessionRunner` / `sessionAgent`), then app default. `gh` and `git` calls live in
+  a runner's `capabilities` lack. The runner resolves session, then space
+  (`Project.sessionRunner`), then app default; the agent has the repository
+  (`Repository.sessionAgent`) between session and space. `gh` and `git` calls live in
   `GitHub.swift`, not in a runner. `Project.orcaRepoIds` are Orca's own ids and mean nothing to
   another runner; other runners' ticked repositories are in `Project.runnerRepoIds`.
 - Repositories are records of their own (`Repositories.swift`), synced as `repo:<owner/name>`
@@ -284,10 +304,14 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   verification notes. A space lists the ones it works in (`Project.repositoryKeys`); `owns` is a
   listed slug, the space's `githubOrg`, or an old per-runner tick (kept for folders with no GitHub
   remote and for older builds). A runner's checkout is found by its slug; where a runner lists two,
-  the one chosen in the Repositories window is in `repositories.json` beside `data.json`, with the
-  checkout path, this Mac only. Code that picks among a space's checkouts goes through
-  `spaceRepos`, and a session's account and base branch through `launchSettings`. Each Mac turns
-  its ticks into records once (`convertRepositoriesIfNeeded`, after the runners first answer).
+  the one chosen in the Repositories window is in `repositories.json` beside `data.json`,
+  this Mac only. Code that picks among a space's checkouts goes through
+  `spaceRepos`, and a session's account, Claude home, agent and base branch through
+  `launchSettings`: what the repository says, else the space, field by field. Never read
+  `Project.claudeHome` or `githubAccount` directly where the repository is known
+  (`gitHubAccount(_:slug:)` for reading GitHub). A repository's Claude home is in
+  `LocalRepository`, this Mac only. Each Mac turns its ticks into records once
+  (`convertRepositoriesIfNeeded`, after the runners first answer).
 - A session whose turn ended with a shell or a monitor still running is `monitoring`, not
   `working` (Orca's `workingMode`; `SessionStatus.isBusy` is either). Like a working one it holds
   its queue slot, cannot be removed and tells nothing when it gets there; like a stopped one its

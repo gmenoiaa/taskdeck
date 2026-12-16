@@ -8,6 +8,11 @@ final class AppStore {
     var projects: [Project] = []
     /// The repositories spaces point to (`Repositories.swift`), synced as records of their own.
     var repositories: [Repository] = []
+    /// Settings Claude drafted for a repository and the user has not answered yet, by `Repository.id`
+    /// (`RepositorySetup.swift`). Not saved: a draft is cheap to ask for again.
+    var repositoryDrafts: [String: RepositoryDraft] = [:]
+    var repositoryDraftsRunning: Set<String> = []
+    var repositoryDraftProblems: [String: String] = [:]
     /// This Mac's side of them: checkout paths and chosen clones (`repositories.json`).
     var localRepositories: [String: LocalRepository] = LocalRepositories.load()
     var tasks: [TaskItem] = []
@@ -1184,12 +1189,13 @@ final class AppStore {
                 if repository(slug) == nil { repositories.append(Repository(slug: slug)); repositories.sort { $0.id < $1.id } }
                 if !projects[p].lists(slug) { projects[p].repositoryKeys = (projects[p].repositoryKeys ?? []) + [Repository.key(slug)] }
             }
-            // A repository's own account is that repository's, not the space's.
-            let repoAccount = knownRepos.first { $0.runner == runner && $0.id == repoId }.flatMap { repository($0.slug)?.account }
-            if repoAccount == nil || repoAccount != githubAccount {
-                projects[p].githubAccount = githubAccount.isEmpty ? nil : githubAccount
+            // Where the repository has its own account or home, what was used here says nothing
+            // about the space's, which its other repositories follow.
+            let record = knownRepos.first { $0.runner == runner && $0.id == repoId }.flatMap { repository($0.slug) }
+            if record?.account == nil { projects[p].githubAccount = githubAccount.isEmpty ? nil : githubAccount }
+            if let claudeHome, record.flatMap({ Repository.text(localRepositories[$0.id]?.claudeHome) }) == nil {
+                projects[p].claudeHome = claudeHome.isEmpty ? nil : claudeHome
             }
-            if let claudeHome { projects[p].claudeHome = claudeHome.isEmpty ? nil : claudeHome }
         }
         save()
         Task { await refreshSessionStatuses() }
@@ -1320,7 +1326,7 @@ final class AppStore {
 
     private func question(_ pr: TaskPullRequest, of task: TaskItem) -> PullRequestQuestion {
         PullRequestQuestion(id: pr.id, slug: pr.slug, number: pr.number,
-                            account: pr.account ?? project(task.projectId)?.githubAccount)
+                            account: pr.account ?? gitHubAccount(project(task.projectId), slug: pr.slug))
     }
 
     /// Asks GitHub about the pull requests of the tasks on the board, from the saved lists: Orca
@@ -1627,7 +1633,7 @@ final class AppStore {
                 let rarely = ended || tree.status.prNumber != nil
                 if let asked = pullRequestAsked[id], Date().timeIntervalSince(asked) < (rarely ? 3600 : 300) { continue }
                 if due.contains(where: { $0.tree.id == id }) { continue }
-                due.append((tree, slug, session.githubAccount ?? project(task.projectId)?.githubAccount))
+                due.append((tree, slug, session.githubAccount ?? gitHubAccount(project(task.projectId), slug: slug)))
             }
         }
         var changed = false
@@ -1660,10 +1666,10 @@ final class AppStore {
         Runners.resolve(project?.sessionRunner ?? sessionRunner)
     }
 
-    /// The agent a space's new sessions start with, among those the runner can start: the space's
-    /// own choice, else the app's, else the runner's first.
-    func agent(for project: Project?, runner: any SessionRunner) -> AgentKind {
-        let wanted = project?.sessionAgent ?? sessionAgent
+    /// The agent a new session starts with, among those the runner can start: the repository's own
+    /// choice, else the space's, else the app's, else the runner's first.
+    func agent(for project: Project?, runner: any SessionRunner, slug: String? = nil) -> AgentKind {
+        let wanted = launchSettings(project, slug: slug).agent ?? sessionAgent
         return runner.agents.first { $0.id == wanted } ?? runner.agents.first ?? .claude
     }
 

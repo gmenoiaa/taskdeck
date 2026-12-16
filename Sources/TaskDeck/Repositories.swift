@@ -11,10 +11,18 @@ struct Repository: Codable, Hashable, Identifiable {
     var name: String?
     /// The `gh` account its sessions run as, when not the space's.
     var githubAccount: String?
+    /// The `AgentKind.id` its sessions start with, when not the space's.
+    var sessionAgent: String?
     /// The branch its sessions start from, when not the repository's default.
     var baseBranch: String?
     /// The GitHub Actions workflows that deploy it to production, comma separated.
     var deployWorkflows: String?
+    /// The branch those workflows deploy from, when it is not the one pull requests merge into
+    /// (a "prod" branch that main is merged into), or a pattern of release tags ("prod-*").
+    var deployBranch: String?
+    /// The GitHub environments whose deployments mean production, comma separated: how Vercel and
+    /// the like show up on GitHub, with no workflow of their own.
+    var deployEnvironments: String?
     /// How to check its changes in production, after the space's shared rules (`Project.verifyInstructions`).
     var verifyNotes: String?
 
@@ -27,6 +35,9 @@ struct Repository: Codable, Hashable, Identifiable {
         return own.isEmpty ? String(slug.split(separator: "/").last ?? Substring(slug)) : own
     }
     var workflowNames: [String] { Repository.names(deployWorkflows) }
+    var environmentNames: [String] { Repository.names(deployEnvironments) }
+    /// What has to show a merge before it counts as in production; empty when only the user can say.
+    var deploySigns: [String] { workflowNames + environmentNames }
     var notes: String? { Repository.text(verifyNotes) }
     var account: String? { Repository.text(githubAccount) }
     var base: String? { Repository.text(baseBranch) }
@@ -40,6 +51,20 @@ struct Repository: Codable, Hashable, Identifiable {
         return text.isEmpty ? nil : text
     }
 
+    /// "owner/name" out of what the user typed or pasted: itself, or a GitHub address of the
+    /// repository or of anything in it.
+    static func slug(from text: String) -> String? {
+        var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for start in ["https://", "http://", "ssh://", "git@", "www."] where rest.lowercased().hasPrefix(start) { rest.removeFirst(start.count) }
+        let onGitHub = ["github.com/", "github.com:"].contains { rest.lowercased().hasPrefix($0) }
+        if onGitHub { rest.removeFirst("github.com/".count) }
+        var parts = rest.split(separator: "/").map(String.init)
+        if onGitHub { parts = Array(parts.prefix(2)) }
+        if let last = parts.last, last.hasSuffix(".git") { parts[parts.count - 1] = String(last.dropLast(4)) }
+        let slug = parts.joined(separator: "/")
+        return isSlug(slug) ? slug : nil
+    }
+
     /// "owner/name" with nothing else in it.
     static func isSlug(_ text: String) -> Bool {
         let parts = text.trimmingCharacters(in: .whitespaces).split(separator: "/", omittingEmptySubsequences: false)
@@ -47,12 +72,65 @@ struct Repository: Codable, Hashable, Identifiable {
     }
 }
 
-/// What a repository is on this Mac: where it is checked out, and which checkout each runner
-/// uses when it lists two. In `repositories.json` beside `data.json`, never synced.
+/// What a repository is on this Mac: which checkout each runner uses when it lists two, and its
+/// Claude home. In `repositories.json` beside `data.json`, never synced.
 struct LocalRepository: Codable, Equatable {
-    var path: String?
     /// `SessionRunner.id` to that runner's repository id.
     var chosen: [String: String]?
+    /// Claude Code's home for its sessions on this Mac, as typed, when not the space's.
+    var claudeHome: String?
+}
+
+/// Where a repository is checked out on this Mac, over all the runners: one folder in nearly every
+/// case, since Claude Code lists Orca's folders too, and Codex and the Claude app list Claude Code's.
+struct CheckoutFolders: Equatable {
+    var paths: [String]
+    /// The clone to use where there are several; nil when none was chosen.
+    var chosen: String?
+    /// The runners, by id, that do not list the folder (the chosen one, or any of them).
+    var missing: [String]
+
+    static func of(_ found: [SessionRepo], chosen: [String: String]?, runners: [String]) -> CheckoutFolders {
+        let paths = Set(found.map(\.path)).sorted()
+        let picked = paths.count > 1 ? found.first { chosen?[$0.runner] == $0.id }?.path : nil
+        let wanted = picked.map { [$0] } ?? paths
+        return CheckoutFolders(paths: paths, chosen: picked, missing: runners.filter { runner in
+            !found.contains { $0.runner == runner && wanted.contains($0.path) }
+        })
+    }
+
+    /// `LocalRepository.chosen` for one folder: that folder's id in each runner that lists it.
+    static func choosing(_ path: String, among found: [SessionRepo]) -> [String: String]? {
+        let ids = Dictionary(found.filter { $0.path == path }.map { ($0.runner, $0.id) }, uniquingKeysWith: { first, _ in first })
+        return ids.isEmpty ? nil : ids
+    }
+}
+
+/// What a session starts with: what the repository says for itself, else what its space says.
+struct LaunchSettings: Equatable {
+    /// The `gh` account; empty for gh's active one.
+    var account = ""
+    /// Claude Code's home, as typed; empty for its default.
+    var home = ""
+    /// An `AgentKind.id`; nil follows the app's default.
+    var agent: String?
+    /// The branch its checkout starts from; nil for the repository's default. A space has none.
+    var base: String?
+
+    static func of(space: Project?, repository: Repository?, local: LocalRepository?) -> LaunchSettings {
+        LaunchSettings(account: repository?.account ?? Repository.text(space?.githubAccount) ?? "",
+                       home: Repository.text(local?.claudeHome) ?? Repository.text(space?.claudeHome) ?? "",
+                       agent: Repository.text(repository?.sessionAgent) ?? Repository.text(space?.sessionAgent),
+                       base: repository?.base)
+    }
+
+    /// What a field the repository leaves empty follows, for its settings page: the value itself
+    /// when every space that lists the repository agrees.
+    static func inherited(_ values: [String], none: String) -> String {
+        let shown = Set(values.map { $0.isEmpty ? none : $0 })
+        guard let only = shown.first else { return none }
+        return shown.count == 1 ? "Same as the space (\(only))" : "Same as each space"
+    }
 }
 
 enum LocalRepositories {
@@ -190,16 +268,25 @@ extension AppStore {
         return Repositories.preferred(repos.filter(project.owns), local: localRepositories)
     }
 
-    /// The `gh` account and base branch a session in this checkout starts with.
-    func launchSettings(_ project: Project?, repo: SessionRepo) -> (account: String, base: String?) {
-        let record = repository(repo.slug)
-        return (record?.account ?? project?.githubAccount ?? "", record?.base)
+    /// What a session in this space and repository ("owner/name", nil when not known) starts with.
+    func launchSettings(_ project: Project?, slug: String?) -> LaunchSettings {
+        let record = repository(slug)
+        return .of(space: project, repository: record, local: record.flatMap { localRepositories[$0.id] })
+    }
+
+    /// The `gh` account that reads a repository for a space; nil for gh's active one.
+    func gitHubAccount(_ project: Project?, slug: String?) -> String? {
+        Repository.text(launchSettings(project, slug: slug).account)
     }
 
     /// Adds or changes a repository record.
     func upsert(_ repository: Repository) {
         if let i = repositories.firstIndex(where: { $0.id == repository.id }) {
+            let old = repositories[i]
             repositories[i] = repository
+            if old.deploySigns != repository.deploySigns || old.deployBranch != repository.deployBranch {
+                watchDeploysAgain(slug: repository.slug)
+            }
         } else {
             repositories.append(repository)
             repositories.sort { $0.id < $1.id }

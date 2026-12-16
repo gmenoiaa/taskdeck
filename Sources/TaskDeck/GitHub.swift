@@ -477,24 +477,91 @@ enum GitHub {
         var updatedAt: Date
     }
 
-    /// The latest successful runs of a workflow on a branch, by its name or file. Read only.
+    /// The latest successful runs of a workflow on a branch, by its name or file. A branch with a
+    /// "*" is a pattern: a release by tag has the tag as its branch ("prod-*"). Read only.
     static func successfulRuns(slug: String, workflow: String, branch: String, account: String?) async -> [WorkflowRun]? {
         guard let gh = executable else { return nil }
-        let args = ["run", "list", "-R", slug, "--workflow", workflow, "--branch", branch, "--status", "success", "--limit", "20",
-                    "--json", "headSha,createdAt,updatedAt,event"]
+        let pattern = branch.contains("*")
+        let args = ["run", "list", "-R", slug, "--workflow", workflow] + (pattern ? [] : ["--branch", branch])
+            + ["--status", "success", "--limit", pattern ? "50" : "20", "--json", "headSha,headBranch,createdAt,updatedAt,event"]
         guard let reply = await run(gh, args, account: account), reply.status == 0 else { return nil }
-        return parseRuns(reply.out)
+        return parseRuns(reply.out, on: pattern ? branch : nil)
     }
 
-    static func parseRuns(_ data: Data) -> [WorkflowRun]? {
+    static func parseRuns(_ data: Data, on pattern: String? = nil) -> [WorkflowRun]? {
         guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
         let iso = ISO8601DateFormatter()
         return rows.compactMap { row in
             // A pull request's run is on its own head, which has the base merged in: not a deploy.
             if (row["event"] as? String)?.hasPrefix("pull_request") == true { return nil }
+            if let pattern, fnmatch(pattern, row["headBranch"] as? String ?? "", 0) != 0 { return nil }
             guard let sha = row["headSha"] as? String, let created = (row["createdAt"] as? String).flatMap(iso.date) else { return nil }
             return WorkflowRun(headSha: sha, createdAt: created, updatedAt: (row["updatedAt"] as? String).flatMap(iso.date) ?? created)
         }
+    }
+
+    private static let deploymentsQuery = """
+    query($owner: String!, $name: String!, $environment: String!) { repository(owner: $owner, name: $name) {
+      deployments(environments: [$environment], first: 30, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
+        commitOid createdAt latestStatus { state createdAt }
+      } }
+    } }
+    """
+
+    /// The latest successful deployments to a GitHub environment, whoever made them (Vercel, a
+    /// workflow with an `environment`). Read only.
+    static func successfulDeployments(slug: String, environment: String, account: String?) async -> [WorkflowRun]? {
+        let parts = slug.split(separator: "/").map(String.init)
+        guard let gh = executable, parts.count == 2 else { return nil }
+        // `-f` sends the name as text: `-F` would read "@name" as a file and "1" as a number.
+        let args = ["api", "graphql", "-f", "owner=\(parts[0])", "-f", "name=\(parts[1])", "-f", "environment=\(environment)",
+                    "-f", "query=\(deploymentsQuery)"]
+        guard let reply = await run(gh, args, account: account), reply.status == 0 else { return nil }
+        return parseDeployments(reply.out)
+    }
+
+    /// GitHub marks a deployment inactive once a newer one replaced it, so both say it went through.
+    static func parseDeployments(_ data: Data) -> [WorkflowRun]? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let repository = (root["data"] as? [String: Any])?["repository"] as? [String: Any],
+              let rows = (repository["deployments"] as? [String: Any])?["nodes"] as? [[String: Any]] else { return nil }
+        let iso = ISO8601DateFormatter()
+        return rows.compactMap { row in
+            guard let status = row["latestStatus"] as? [String: Any], ["SUCCESS", "INACTIVE"].contains(status["state"] as? String ?? ""),
+                  let sha = row["commitOid"] as? String, let created = (row["createdAt"] as? String).flatMap(iso.date) else { return nil }
+            return WorkflowRun(headSha: sha, createdAt: created, updatedAt: (status["createdAt"] as? String).flatMap(iso.date) ?? created)
+        }
+    }
+
+    /// What the repository's own signs (`Repository.deploySigns`) show: per sign, its latest
+    /// successes. Nil when GitHub did not answer for one of them. Read only.
+    static func deploys(of repository: Repository, base: String, account: String?) async -> [String: [WorkflowRun]]? {
+        var signs: [String: [WorkflowRun]] = [:]
+        let branch = Repository.text(repository.deployBranch) ?? base
+        for name in repository.workflowNames {
+            guard let list = await successfulRuns(slug: repository.slug, workflow: name, branch: branch, account: account) else { return nil }
+            signs["workflow " + name] = list
+        }
+        for name in repository.environmentNames {
+            guard let list = await successfulDeployments(slug: repository.slug, environment: name, account: account) else { return nil }
+            signs["environment " + name] = list
+        }
+        return signs
+    }
+
+    /// When those signs showed a merge in production; nil when they did not yet. Read only.
+    static func deployedAt(slug: String, signs: [String: [WorkflowRun]], commit: String, mergedAt: Date, account: String?) async -> Date? {
+        var known: [String: Bool] = [:]
+        for list in signs.values {
+            // Oldest first, and no further than the first with the merge: the later ones say nothing more.
+            for run in list.filter({ $0.createdAt >= mergedAt }).sorted(by: { $0.createdAt < $1.createdAt }) {
+                if known[run.headSha] == nil {
+                    known[run.headSha] = await contains(slug: slug, head: run.headSha, commit: commit, account: account)
+                }
+                if known[run.headSha] == true { break }
+            }
+        }
+        return OperatorProduction.deployed(runs: signs, mergedAt: mergedAt) { known[$0] ?? nil }
     }
 
     /// Whether `head` has `commit` in its history (the same commit, or after it). Read only.

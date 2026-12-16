@@ -38,13 +38,78 @@ final class ProductionTests: XCTestCase {
         task.noteList = [TaskNote(text: "secret note")]
         var pr = TaskPullRequest(slug: "o/web", number: 4)
         pr.title = "Fix save"
-        let text = OperatorProduction.prompt(task: task, project: nil, detail: nil, pullRequest: pr, mergeCommit: "abc",
-                                             deployedVia: "deploy", instructions: "Look at the logs", runsCommands: false)
+        let text = OperatorProduction.prompt(task: task, project: nil, detail: nil,
+                                             merges: [.init(pullRequest: pr, commit: "abc", via: "deploy")],
+                                             instructions: "Look at the logs", runsCommands: false)
         XCTAssertTrue(text.contains("Look at the logs"))
         XCTAssertTrue(text.contains("#4 in o/web"))
         XCTAssertTrue(text.contains("read-only mode"))
         XCTAssertTrue(text.contains("VERIFIED: YES, NO or UNCLEAR"))
         XCTAssertFalse(text.contains("secret note"))
+    }
+
+    func testTheVerifierPromptHasEveryMergeAndWhatIsNotPartOfTheCheck() {
+        let task = TaskItem(projectId: UUID(), title: "Blocker")
+        let merges = [("o/web", 811, "aaa"), ("o/api", 9, "bbb")].map { slug, number, commit in
+            OperatorProduction.Merged(pullRequest: TaskPullRequest(slug: slug, number: number), commit: commit, via: "you")
+        }
+        let text = OperatorProduction.prompt(task: task, project: nil, detail: nil, merges: merges, others: ["#12 in o/docs: still open"],
+                                             instructions: "Look", runsCommands: false)
+        for part in ["#811 in o/web", "Merge commit: aaa", "#9 in o/api", "Merge commit: bbb", "every merge commit", "#12 in o/docs: still open"] {
+            XCTAssertTrue(text.contains(part), part)
+        }
+    }
+
+    func testInstructionsNameTheirRepositories() {
+        XCTAssertNil(OperatorProduction.instructions(shared: nil, own: []))
+        XCTAssertEqual(OperatorProduction.instructions(shared: nil, own: [("o/a", "A")]), "A")
+        XCTAssertEqual(OperatorProduction.instructions(shared: "S", own: [("o/a", "A")]), "S\n\nFor o/a:\nA")
+        XCTAssertEqual(OperatorProduction.instructions(shared: nil, own: [("o/a", "A"), ("o/b", "B")]), "For o/a:\nA\n\nFor o/b:\nB")
+    }
+
+    private func merge(_ repository: String, _ number: Int, _ state: BoardProduction.State, after minutes: Double = 0) -> BoardProduction.Merge {
+        let waits = state == .waitingForDeploy || state == .notSeen
+        return .init(repository: repository, pullRequest: number, mergedAt: merged.addingTimeInterval(minutes * 60), state: state,
+                     deployedAt: waits ? nil : merged)
+    }
+
+    /// The card that started this: one pull request merged, another one still a draft.
+    func testAnOpenPullRequestKeepsTheTaskWaiting() {
+        var draft = TaskPullRequest(slug: "o/api", number: 1759)
+        draft.state = "open"
+        draft.draft = true
+        for state in [BoardProduction.State.waitingForDeploy, .deployed, .passed] {
+            XCTAssertEqual(BoardProduction(merges: [merge("o/web", 811, state)], open: [draft]).state, .waitingForPullRequests)
+        }
+        let both = BoardProduction(merges: [merge("o/web", 811, .waitingForDeploy)], open: [draft])
+        XCTAssertEqual(both.waitingFor, ["api#1759 is a draft", "web#811 is merged, not in production yet"])
+        // What needs a look is not hidden by what is still open.
+        XCTAssertEqual(BoardProduction(merges: [merge("o/web", 811, .failed)], open: [draft]).state, .failed)
+    }
+
+    func testTheTaskIsAsFarAsItsLastMerge() {
+        func state(_ states: BoardProduction.State...) -> BoardProduction.State {
+            BoardProduction(merges: states.enumerated().map { merge("o/r", $0, $1) }, open: []).state
+        }
+        XCTAssertEqual(state(.deployed, .waitingForDeploy), .waitingForDeploy)
+        XCTAssertEqual(state(.passed, .notSeen), .notSeen)
+        XCTAssertEqual(state(.passed, .deployed), .deployed)
+        XCTAssertEqual(state(.passed, .unclear), .unclear)
+        XCTAssertEqual(state(.failed, .verifying), .failed)
+        XCTAssertEqual(state(.passed, .passed), .passed)
+        let order = BoardProduction(merges: [merge("o/r", 1, .passed), merge("o/r", 2, .passed, after: 5)], open: [])
+        XCTAssertEqual(order.merges.map(\.pullRequest), [2, 1])
+        XCTAssertEqual(order.waitingFor, [])
+    }
+
+    func testOldVerifiersStillSayWhatTheyCheck() {
+        let session = AgentSession(name: "verify-1", repoName: "web", agent: "claude")
+        var scout = OperatorScout(task: UUID(), question: "q", session: session)
+        XCTAssertEqual(scout.checks, [])
+        scout.pullRequest = "o/web#1"
+        XCTAssertEqual(scout.checks, ["o/web#1"])
+        scout.pullRequests = ["o/web#1", "o/api#2"]
+        XCTAssertEqual(scout.checks, ["o/web#1", "o/api#2"])
     }
 
     func testCommandsOnlyAtRunWork() {

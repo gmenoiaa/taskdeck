@@ -105,6 +105,9 @@ struct CodeReviewView: View {
     @State private var name = ""
     @State private var claudeHome = ""
     @State private var githubAccount = ""
+    /// The Claude home and agent last filled in from the repository and the space. A field that
+    /// still equals its value here was not edited, and follows the next link or space.
+    @State private var adopted = LaunchSettings()
     @State private var prompt = ""
     /// The message as last filled in from the template. While the field still equals it the user
     /// has not edited it, and it may be filled in again.
@@ -353,14 +356,29 @@ struct CodeReviewView: View {
         name = Sessions.worktreeName(ref: "review-\(pullRequest.repoName)-\(pullRequest.number)", title: "")
         if let repo, let owner = store.projects.first(where: { $0.owns(repo) }) { spaceId = owner.id }
         adoptAccount()
+        adoptSettings()
         refill()
     }
 
+    /// The repository's own Claude home and agent, else the space's, unless edited here.
+    private func adoptSettings() {
+        guard !isRemote else { return }
+        var next = settings
+        next.agent = store.agent(for: project, runner: runner, slug: pullRequest?.slug).id
+        if claudeHome == adopted.home { claudeHome = next.home }
+        if agent == adopted.agent || !runner.agents.contains(where: { $0.id == agent }) { agent = next.agent ?? "" }
+        adopted = next
+    }
+
+    private var settings: LaunchSettings { store.launchSettings(project, slug: pullRequest?.slug) }
+
     private func adoptSpace() {
-        claudeHome = project?.claudeHome ?? ""
+        claudeHome = settings.home
         adoptAccount()
         let chosen = wantedRunner
-        agent = store.agent(for: project, runner: chosen).id
+        agent = store.agent(for: project, runner: chosen, slug: pullRequest?.slug).id
+        adopted = settings
+        adopted.agent = agent
         if chosen.id != runnerId {
             // Another runner has other repositories; the first look happens in `prepare`.
             let first = runnerId.isEmpty
@@ -372,9 +390,10 @@ struct CodeReviewView: View {
         refill()
     }
 
-    /// The account the review was asked of, which can read the repository for certain; else the space's.
+    /// The account the review was asked of, which can read the repository for certain; else the
+    /// repository's own, else the space's.
     private func adoptAccount() {
-        githubAccount = pullRequest.flatMap { store.reviewRequests.account(for: $0) } ?? project?.githubAccount ?? ""
+        githubAccount = pullRequest.flatMap { store.reviewRequests.account(for: $0) } ?? settings.account
     }
 
     /// Fills the message from the template, unless the user has edited it.
@@ -407,11 +426,12 @@ struct CodeReviewView: View {
         if isRemote {
             let runners = store.publishedRunners(of: host)
             runnerId = runners.contains { $0.id == wanted.id } ? wanted.id : runners.first?.id ?? wanted.id
-            let preferred = project?.sessionAgent ?? store.sessionAgent
+            let preferred = settings.agent ?? store.sessionAgent
             agent = remoteAgents.contains(preferred) ? preferred : remoteAgents.first ?? ""
         } else {
             runnerId = wanted.id
-            agent = store.agent(for: project, runner: wanted).id
+            agent = store.agent(for: project, runner: wanted, slug: pullRequest?.slug).id
+            adopted.agent = agent
             Task { await loadRepos() }
         }
     }
@@ -421,11 +441,11 @@ struct CodeReviewView: View {
         error = nil
         if isRemote {
             if !remoteAgents.contains(agent) {
-                let preferred = project?.sessionAgent ?? store.sessionAgent
+                let preferred = settings.agent ?? store.sessionAgent
                 agent = remoteAgents.contains(preferred) ? preferred : remoteAgents.first ?? ""
             }
         } else {
-            if !runner.agents.contains(where: { $0.id == agent }) { agent = store.agent(for: project, runner: runner).id }
+            if !runner.agents.contains(where: { $0.id == agent }) { agent = store.agent(for: project, runner: runner, slug: pullRequest?.slug).id }
             Task { await loadRepos() }
         }
     }
