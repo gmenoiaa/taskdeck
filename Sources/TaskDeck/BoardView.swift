@@ -185,9 +185,8 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             return
         }
         guard let task = item.task else { return }
-        // Opening a reminder is answering it: the task is shown and the reminder is done.
+        // The reminder stays on the list until it is cleared there or put off.
         if item.kind == .reminder {
-            store.clearWaiting([item.id])
             showTask(task.id)
             return
         }
