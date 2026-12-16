@@ -7,7 +7,8 @@ import SwiftUI
 /// itself.
 struct WaitingList: View {
     @Environment(AppStore.self) private var store
-    let open: (AppStore.WaitingItem) -> Void
+    /// Closes the popup, which would stay in front of what a row opens.
+    let close: () -> Void
     let showAll: () -> Void
 
     var body: some View {
@@ -28,11 +29,11 @@ struct WaitingList: View {
                 Text("Nothing is waiting for you.").font(.callout).foregroundStyle(.secondary)
             }
             ForEach(asking) { notice in
-                OperatorNoticeRow(notice: notice)
+                OperatorNoticeRow(notice: notice, close: close)
                 Divider()
             }
             ForEach(items) { item in
-                WaitingRow(item: item, open: open)
+                WaitingRow(item: item, close: close)
                 Divider()
             }
         }
@@ -219,13 +220,13 @@ private struct ReplyField: View {
 struct WaitingRow: View {
     @Environment(AppStore.self) private var store
     let item: AppStore.WaitingItem
-    let open: (AppStore.WaitingItem) -> Void
+    var close: () -> Void = {}
     @State private var replying = false
     @State private var text = ""
 
     var body: some View {
         InboxRow(icon: icon, color: color, clearHelp: "Clear this one. It comes back if it happens again.",
-                onOpen: { open(item) }, onClear: { store.clearWaiting([item.id]) }) {
+                onOpen: { close(); store.openWaiting(item) }, onClear: { store.clearWaiting([item.id]) }) {
             if let name {
                 Text(name).lineLimit(1)
             } else {
@@ -261,36 +262,41 @@ struct WaitingRow: View {
         switch item.kind {
         case .yourTurn:
             return RowActions([canReply ? [RowAction("Reply…") { replying = true }] : [],
-                               [RowAction("Open Session") { open(item) }]])
+                               [RowAction("Open Session") { open(.session) }]])
         case .pullRequest:
             let asking = asks.map { ask in
                 RowAction(ask.button) {
                     if let task = item.task, let pr = pullRequest { store.ask(ask, pullRequest: pr.id, task: task.id) }
                 }
             }
-            return RowActions([asking, [RowAction("Open Pull Request") { open(item) }]])
+            let session = item.session == nil ? [] : [RowAction("Open Session") { open(.session) }]
+            return RowActions([asking, session + [RowAction("Open Pull Request") { open(.link) }]])
         case .ticketComment:
             guard let task = item.task else { return RowActions([]) }
             let ask = store.sessionForTicket(task) == nil ? []
                 : [RowAction(TicketCommentAsk.button) { store.askAboutComment(task: task.id) }]
-            var opens = [RowAction("Open Comments") { open(item) }]
-            if let link = item.link { opens.append(RowAction("Open Ticket") { store.openNoticeLink(link, space: item.space) }) }
+            var opens = [RowAction("Open Comments") { open(.comments) }]
+            if item.link != nil { opens.append(RowAction("Open Ticket") { open(.link) }) }
             return RowActions([ask, opens])
         case .reminder:
             return RowActions([[RowAction("In an Hour") { snooze(.hour) }, RowAction("Tomorrow") { snooze(.tomorrow) }],
-                               [RowAction("Open Task") { open(item) }]])
+                               [RowAction("Open Task") { open(.task) }]])
         case .repository, .notStarted:
-            return RowActions([[RowAction("Open Task") { if let task = item.task { store.openTask = task.id } },
-                                RowAction("Show on Board") { open(item) }]])
+            return RowActions([[RowAction("Show on Board") { open(.board) }, RowAction("Open Task") { open(.task) }]])
         case .assigned:
-            return RowActions([[RowAction("Add to Board…") { open(item) }]])
+            return RowActions([[RowAction("Add to Board…") { open(.assigned) }]])
         case .reviewRequest:
             var review: [RowAction] = []
             if Runners.anyAvailable, let link = item.link {
                 review.append(RowAction("Start Review…") { store.openReview = link.absoluteString })
             }
-            return RowActions([review, [RowAction("Open Pull Request") { open(item) }]])
+            return RowActions([review, [RowAction("Open Pull Request") { open(.link) }]])
         }
+    }
+
+    private func open(_ target: NoticeTarget) {
+        close()
+        store.open(target, item.click { _ in false })
     }
 
     /// A session of this Mac stopped where typed text is an answer, not a pick among choices.
@@ -342,6 +348,7 @@ struct WaitingRow: View {
 struct OperatorNoticeRow: View {
     @Environment(AppStore.self) private var store
     let notice: OperatorNoticeRecord
+    var close: () -> Void = {}
     @State private var replying = false
     @State private var text = ""
 
@@ -392,7 +399,7 @@ struct OperatorNoticeRow: View {
             reply = [RowAction("Reply to Operator…") { replying = true }]
         }
         var opens: [RowAction] = []
-        if let session = store.noticeSession(named: notice.session, task: notice.task, link: notice.link) {
+        if let session {
             // Another Mac's opens in a terminal here, over SSH, so the row says where it runs.
             let place = session.isRemote ? " on \(store.hostName(session.host))" : ""
             opens.append(RowAction("Open Session" + place) { act(.openSession) })
@@ -404,8 +411,15 @@ struct OperatorNoticeRow: View {
         return RowActions([answers, reply, opens])
     }
 
+    /// The session it is about now: one started since counts, and so does one that got a new id.
+    private var session: AgentSession? {
+        store.noticeSession(named: notice.session, task: notice.task, link: notice.link)
+    }
+
     private func openIt() {
-        if notice.task != nil { act(.openTask) } else if notice.link != nil { act(.openLink) } else { act(.openOperator) }
+        close()
+        store.openNotice(NoticeClick(targets: notice.notice?.opens ?? NoticeTarget.usual, task: notice.task,
+                                     session: session?.worktreeId, link: notice.link, space: notice.space))
     }
 
     private var icon: String {
@@ -420,6 +434,7 @@ struct OperatorNoticeRow: View {
 
     private func act(_ action: Notifier.OperatorAction) {
         guard let buttons = notice.buttons else { return }
+        close()
         store.answerOperatorNotice(action, buttons, text: nil)
     }
 }
@@ -447,24 +462,33 @@ struct SentNoticeRow: View {
         }
     }
 
-    /// What it can still open, what a click on the banner opened first.
+    /// What it can still open, first what a click on the banner opened.
     private var opens: [RowAction] {
-        var all: [RowAction] = []
-        if let space = notice.standup, store.project(space) != nil {
-            all.append(RowAction("Open Standup") { store.openStandup = space })
+        let click = notice.click
+        let others = [NoticeTarget.session, .link, .task].filter { target in
+            !click.targets.contains(target)
+                // Its details, on another tab.
+                && !(target == .task && (click.targets.contains(.comments) || click.targets.contains(.time)))
         }
-        if let session = store.session(of: notice) {
-            all.append(RowAction("Open Session") { Task { await Runners.reveal(session) } })
+        return (click.targets + others).filter { store.canOpen($0, click) }.map { target in
+            RowAction(title(of: target)) { store.open(target, click) }
         }
-        if let link = notice.link {
-            let space = notice.task.flatMap { store.task($0) }?.projectId
-            let what = notice.kind == Notice.Kind.comments.rawValue ? "Open Ticket" : "Open Pull Request"
-            all.append(RowAction(what) { store.openNoticeLink(link, space: space) })
+    }
+
+    private func title(of target: NoticeTarget) -> String {
+        switch target {
+        case .standup: return "Open Standup"
+        case .session: return "Open Session"
+        case .link: return notice.link?.pathComponents.contains("pull") == true ? "Open Pull Request" : "Open Ticket"
+        case .task: return "Open Task"
+        case .comments: return "Open Comments"
+        case .time: return "Open Tracked Time"
+        case .board: return "Show on Board"
+        case .operator: return "Open Operator"
+        case .assigned: return "Open Assigned Tickets"
+        case .notifications: return "Show Waiting"
+        case .unlogged: return "Log Time…"
         }
-        if let id = notice.task, store.task(id) != nil {
-            all.append(RowAction("Open Task") { store.openTask = id })
-        }
-        return all
     }
 
     private var icon: String {

@@ -140,7 +140,9 @@ extension AppStore {
         let fresh = current.filter { !known.contains($0.id) && !ignoredAssigned.contains($0.id) }
         guard notify.assigned, !fresh.isEmpty else { return }
         let lines = fresh.prefix(4).map { "\($0.displayRef) \($0.title)" }.joined(separator: "\n")
+        // A ticket that came back may have its card already.
+        let card = fresh.count == 1 ? task(project: fresh[0].projectId, ref: fresh[0].ref).flatMap { $0.archived ? nil : $0.id } : nil
         Notifier.send(kind: .assigned, title: fresh.count == 1 ? "Ticket assigned to you" : "\(fresh.count) tickets assigned to you",
-                      body: lines + (fresh.count > 4 ? "\n…" : ""))
+                      body: lines + (fresh.count > 4 ? "\n…" : ""), opens: [.task, .assigned], task: card)
     }
 }

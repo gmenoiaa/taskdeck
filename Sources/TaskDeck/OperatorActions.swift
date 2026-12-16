@@ -325,13 +325,15 @@ extension AppStore {
         }
         dropHeld(for: record)
         Notifier.send(kind: .operator, title: title, subtitle: subtitle, body: body, session: session, link: link,
-                      operatorNotice: kind, task: task, space: space, choices: choices, operatorRecord: record.id)
+                      opens: kind.opens, operatorNotice: kind, task: task, space: space, choices: choices, operatorRecord: record.id)
     }
 
     /// The session a kept notice opens: the one it names, while it exists. A notice from before
     /// they named one, or whose session got a new id since, opens the task's own.
     func noticeSession(named worktree: String?, task: UUID?, link: URL?) -> AgentSession? {
-        let named = worktree.flatMap { id in tasks.lazy.flatMap(sessions(of:)).first { $0.worktreeId == id } }
+        let named = worktree.flatMap { id in
+            tasks.lazy.flatMap(sessions(of:)).first { $0.worktreeId == id && status(of: $0)?.kind != .gone }
+        }
         return named ?? noticeSession(of: task, link: link)
     }
 
@@ -340,9 +342,10 @@ extension AppStore {
     func noticeSession(of task: UUID?, link: URL? = nil) -> AgentSession? {
         guard let task = task.flatMap({ self.task($0) }) else { return nil }
         let all = sessions(of: task).filter { $0.worktreeId != nil }.map { (session: $0, status: status(of: $0)) }
+            .filter { $0.status?.kind != .gone }
         return Self.noticeSession(among: all.filter { !$0.session.isRemote }, link: link)
             ?? Self.noticeSession(among: all.filter {
-                $0.session.isRemote && $0.session.runnerId == ClaudeCodeRunner.id && $0.status?.kind != .gone
+                $0.session.isRemote && $0.session.runnerId == ClaudeCodeRunner.id
             }, link: link)
     }
 
@@ -396,7 +399,9 @@ extension AppStore {
         let task = id.flatMap { self.task($0) }
         guard operatorState.session != nil else {
             Notifier.send(kind: .operator, title: "The operator is not running",
-                          body: "Your answer was not sent. Start the operator from the board's status bar, then tell it in its session.", task: task?.id)
+                          body: "Your answer was not sent. Start the operator from the board's status bar, then tell it in its session.",
+                          // It is started from the board, which a task's sheet would cover.
+                          opens: [], task: task?.id)
             return false
         }
         _ = logOperator(.board, "You told the operator\(task.map { " about “\(Self.label($0))”" } ?? ""): \(words)", task: task?.id)

@@ -132,7 +132,7 @@ extension AppStore {
                 if notify.sessions {
                     Notifier.send(kind: .sessions, title: "Which repository?",
                                   body: "\(task.displayRef) \(task.title)".trimmingCharacters(in: .whitespaces)
-                                    + " is waiting in the agent queue for you to pick one.", task: task.id)
+                                    + " is waiting in the agent queue for you to pick one.", opens: [.board], task: task.id)
                 }
                 continue
             }
@@ -165,7 +165,7 @@ extension AppStore {
         // A task that needs a repository has its own, clearer notification.
         if note != TaskItem.needsRepository, notify.sessions {
             Notifier.send(kind: .sessions, title: "Agent not started",
-                          body: "\(tasks[i].displayRef) \(tasks[i].title)".trimmingCharacters(in: .whitespaces) + "\n\(note)", task: id)
+                          body: "\(tasks[i].displayRef) \(tasks[i].title)".trimmingCharacters(in: .whitespaces) + "\n\(note)", opens: [.board], task: id)
         }
     }
 

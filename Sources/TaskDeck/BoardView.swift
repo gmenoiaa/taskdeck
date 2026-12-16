@@ -175,37 +175,13 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         tab = "board"
     }
 
-    /// Goes to where a waiting thing is dealt with: the session in Orca, the Inbox's assigned
-    /// tickets, or the card on the board (found by searching for it).
-    private func open(_ item: AppStore.WaitingItem) {
-        if item.kind == .assigned { openInbox(.assigned, space: filter); return }
-        if let session = item.session, item.kind == .yourTurn {
-            Task { await Runners.reveal(session) }
-            return
-        }
-        if item.kind == .pullRequest, let link = item.link {
-            Browser.open(link, space: store.project(item.task?.projectId))
-            return
-        }
-        if item.kind == .reviewRequest, let link = item.link {
-            store.openNoticeLink(link, space: nil)
-            return
-        }
-        guard let task = item.task else { return }
-        // The reminder stays on the list until it is cleared there or put off, and so does a comment.
-        if item.kind == .reminder || item.kind == .ticketComment {
-            if item.kind == .ticketComment { store.openTaskTab = .comments }
-            showTask(task.id)
-            return
-        }
-        showOnBoard(task.id)
-    }
-
-    /// Finds a task's card by searching for it, and takes the Inbox's request to.
+    /// Finds a task's card by searching for it, when a notification asks for it.
     private func showOnBoard(_ id: UUID?) {
         guard let id else { return }
         store.showOnBoard = nil
         guard let task = store.task(id) else { return }
+        // Asked for from another window, this one may be behind it.
+        openWindow(id: "main")
         tab = "board"
         if filter != nil, filter != task.projectId { filter = task.projectId }
         search = task.ref.isEmpty ? task.title : task.ref
@@ -214,6 +190,14 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     private func openInbox(_ tab: InboxTab, space: UUID? = nil) {
         store.showInbox(tab, space: space)
         openWindow(id: "inbox")
+    }
+
+    /// The time not logged yet, asked for by a click on its reminder.
+    private func showUnlogged(_ wanted: Bool) {
+        guard wanted else { return }
+        store.openPending = false
+        openWindow(id: "main")
+        showPending = true
     }
 
     // MARK: Keyboard
@@ -647,8 +631,11 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
             showReview(store.openReview)
             showTask(store.openTask)
             showOnBoard(store.showOnBoard)
+            showUnlogged(store.openPending)
         }
         .opensStandups()
+        .opensInbox()
+        .onChange(of: store.openPending) { _, wanted in showUnlogged(wanted) }
         .onChange(of: store.openTask) { _, id in showTask(id) }
         .onChange(of: store.showOnBoard) { _, id in showOnBoard(id) }
         .onChange(of: filter) { _, new in savedSpace = new?.uuidString ?? "" }
@@ -723,10 +710,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 }
                 .help(waiting == 0 ? "Nothing is waiting for you" : "Waiting for you: \(waiting)")
                 .popover(isPresented: $showWaiting, arrowEdge: .bottom) {
-                    WaitingList(open: { item in
-                        showWaiting = false
-                        open(item)
-                    }, showAll: {
+                    WaitingList(close: { showWaiting = false }, showAll: {
                         showWaiting = false
                         openInbox(.notifications)
                     })

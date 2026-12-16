@@ -12,11 +12,18 @@ struct SentNotice: Codable, Identifiable, Equatable {
     var subtitle: String?
     var body: String
     var task: UUID?
-    /// The worktree id of the session a click on the banner opened.
+    /// The worktree id of the session it was about.
     var session: String?
     var link: URL?
     /// The space whose standup a click on the banner opened.
     var standup: UUID?
+    /// Where a click goes, as `NoticeTarget` names, so one from a newer version still loads. Nil
+    /// for one sent before this was kept.
+    var opens: [String]?
+
+    var click: NoticeClick {
+        NoticeClick(targets: NoticeTarget.named(opens), task: task, session: session, link: link, standup: standup)
+    }
 }
 
 /// The notifications sent, oldest first, in `notice-history.json` beside `data.json`. Never
@@ -85,12 +92,5 @@ extension AppStore {
     func keepSentNotice(_ notice: SentNotice) {
         noticeHistory = NoticeHistory.appending(notice, to: noticeHistory)
         NoticeHistory.save(noticeHistory)
-    }
-
-    /// The session a kept notification opens, when it still exists. Claude Code gives a session a
-    /// new id when it is answered, so one no longer found is looked for among its task's.
-    func session(of notice: SentNotice) -> AgentSession? {
-        guard let worktree = notice.session else { return nil }
-        return noticeSession(named: worktree, task: notice.task, link: notice.link)
     }
 }

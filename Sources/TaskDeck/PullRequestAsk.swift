@@ -109,7 +109,8 @@ extension AppStore {
         guard notify.autoAsks(ask), let session, let runner = Runners.of(session) else {
             guard banners else { return }
             sendUnlessOperatorDoes(task: task.id, row: Self.pullRequestPrefix + pr.id) {
-                Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, link: pr.url, ask: button, done: done, task: task.id)
+                Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: body, session: self.session(of: pr, task: task)?.worktreeId,
+                              link: pr.page(for: [ask]), opens: ask.opens(asked: false), ask: button, done: done, task: task.id)
             }
             return
         }
@@ -131,8 +132,10 @@ extension AppStore {
             guard banners else { return }
             let text = "\(note ?? ask.sent) \(body)", button = note == nil ? nil : button
             sendUnlessOperatorDoes(task: task.id, row: Self.pullRequestPrefix + pr.id) {
-                Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: text,
-                              link: pr.url, ask: button, done: done, task: task.id)
+                // By its own id: Claude Code carries on a session it was sent something under a new worktree id.
+                let now = self.task(task.id).flatMap { self.sessions(of: $0).first { $0.id == session.id } } ?? session
+                Notifier.send(kind: .pullRequests, title: title, subtitle: subtitle, body: text, session: now.worktreeId,
+                              link: pr.page(for: [ask]), opens: ask.opens(asked: true), ask: button, done: done, task: task.id)
             }
         }
     }

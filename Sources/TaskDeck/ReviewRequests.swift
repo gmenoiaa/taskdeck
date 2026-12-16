@@ -160,7 +160,7 @@ extension AppStore {
         guard fresh.count <= Self.reviewBanners else {
             let lines = fresh.prefix(4).map { "\($0.pullRequest.ref) \($0.title)" }.joined(separator: "\n")
             Notifier.send(kind: .pullRequests, title: "\(fresh.count) pull requests wait for your review",
-                          body: lines + (fresh.count > 4 ? "\n…" : ""))
+                          body: lines + (fresh.count > 4 ? "\n…" : ""), opens: [.notifications])
             return
         }
         for request in fresh {
