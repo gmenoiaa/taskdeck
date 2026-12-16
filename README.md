@@ -12,7 +12,7 @@ A native macOS app (SwiftUI) to manage the tasks I work on across several tracke
 - Inbox window: every notification, every pull request of your tasks and your open ones on GitHub (reviews, checks, conflicts), and the tickets assigned to you
 - Goals: group tasks from any space with the notes, links, mails and files that go with them; import a Jira epic, Redmine parent issue or GitHub milestone as a goal; ask Claude where a goal stands
 - "Explain" a ticket in simple words with the Claude API
-- Daily standup per space: Claude writes the Yesterday / Today / Blockers update from the space's tasks, to copy into the team chat
+- Daily standup per space: Claude writes the Yesterday / Today / Blockers update from the space's tasks, by itself when the reminder is due, to copy into the team chat
 
 ## Build
 

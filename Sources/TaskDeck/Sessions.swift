@@ -62,11 +62,6 @@ struct SessionWorktree: Hashable {
     let isMain: Bool
     let createdAt: Date?
     var status: SessionStatus
-    /// The pane ("tab:leaf") of the agent the runner's own launcher started last; nil for an agent
-    /// started by a typed command.
-    var agentPane: String?
-    /// What the user last typed to that agent.
-    var lastPrompt: String?
     /// The `SessionRunner.id` that reported it.
     var runner: String
 }
@@ -226,8 +221,6 @@ struct AgentKind: Hashable, Sendable {
 /// What a runner can do besides starting sessions and reporting on them. The views hide what it cannot.
 struct RunnerCapabilities: OptionSet, Hashable, Sendable {
     let rawValue: Int
-    /// The agent's terminal can be read as text, for the review.
-    static let screen = RunnerCapabilities(rawValue: 1 << 0)
     /// A session can be brought to the front in the runner's own window.
     static let reveal = RunnerCapabilities(rawValue: 1 << 1)
     /// A worktree can be deleted from here.
@@ -291,8 +284,6 @@ protocol SessionRunner: Sendable {
     func start(_ launch: SessionLaunch) async throws -> AgentSession
     /// Every worktree it knows, with each one's status. One call covers all sessions.
     func worktrees() async throws -> [SessionWorktree]
-    /// What the agent's terminal shows right now, when `screen` is a capability.
-    func screen(of tree: SessionWorktree, savedHandle: String?) async -> String?
     /// Brings the session to the front, when `reveal` is a capability.
     func reveal(_ session: AgentSession) async
     /// Sends the agent of a session another message, as if typed there, when `message` is a capability.

@@ -187,6 +187,10 @@ extension AppStore {
         }
     }
 
+    /// Whether a session is listed as waiting for me: its turn is over and its task is not finished.
+    /// On a finished task it stopped because the work is over, and only waits to be cleaned up.
+    func waitsForMe(_ status: SessionStatus, on task: TaskItem) -> Bool { status.kind == .yourTurn && !isDone(task) }
+
     /// Everything waiting for me, most pressing first: each one is cleared by acting on it.
     private var everythingWaiting: [WaitingItem] {
         var items: [WaitingItem] = []
@@ -205,7 +209,7 @@ extension AppStore {
             }
             for session in sessions(of: task) {
                 guard let status = status(of: session) else { continue }
-                if status.kind == .yourTurn {
+                if waitsForMe(status, on: task) {
                     items.append(WaitingItem(id: Self.turnRow(session), kind: .yourTurn, task: task, session: session,
                                              detail: "Your turn in \(session.name)", note: status.summary))
                 }
@@ -261,7 +265,6 @@ extension AppStore {
         // No answer from Orca says nothing about the sessions, so the last look is kept.
         guard sessionStatuses != nil else { return }
         var seen: [String: SessionStatus.Kind] = [:]
-        var stopped = false
         for task in tasks where !task.archived {
             // Only this Mac's sessions: another Mac notifies about its own, so each stop is told once.
             for session_ in sessions(of: task) where !session_.isRemote {
@@ -274,7 +277,6 @@ extension AppStore {
                       before == .working || before == .monitoring else { continue }
                 switch status.kind {
                 case .yourTurn, .prOpen, .idle:
-                    stopped = true
                     guard notify.sessions else { break }
                     let title = status.kind == .prOpen ? "Pull request opened"
                         : status.kind == .yourTurn ? "Your turn" : "Agent stopped"
@@ -302,7 +304,6 @@ extension AppStore {
             }
         }
         sessionKinds = seen
-        if stopped { reviewAfterSessionStopped() }
     }
 
     /// A stopped session that works again was given a message: somebody is working on its task.
@@ -452,27 +453,44 @@ extension AppStore {
                         title: title, subtitle: label(task), body: body)
     }
 
-    /// The two reminders about time: stopped time not logged at the end of the day, and a timer that
-    /// has been running for hours. Called every few seconds; each sends at most once per occasion.
-    /// A reminder shortly before each space's standup, once a day.
+    /// Shortly before each space's standup, once a day: has the update written, then reminds. Called
+    /// every few seconds, so a reminder held back for the writing goes out in a later round.
     func noticeStandups() {
-        // One Mac reminds. Asleep or locked, a banner would arrive late or unseen; the menu bar
-        // still offers the update. Leading while the user is at no Mac, it goes to the phone.
-        guard notify.standup, isLead, !isAway || leadsInTheirAbsence else { return }
+        // One Mac writes and reminds.
+        guard notify.standup, isLead else { return }
         let now = Date()
         for space in standupSpaces {
             guard let meeting = space.standup?.reminderDue(now: now, lastReminded: standupRemindedAt[space.id]) else { continue }
+            // Also while the user is away from this Mac: the text is there when they are back.
+            if currentStandup(space, now: now) == nil, standupWriting[space.id] == nil, standupTried[space.id] != meeting {
+                standupTried[space.id] = meeting
+                standupWriting[space.id] = now
+                Task { await prepareStandup(space.id) }
+            }
+            // Asleep or locked, a banner would arrive late or unseen; the menu bar still offers the
+            // update. Leading while the user is at no Mac, it goes to the phone.
+            guard !isAway || leadsInTheirAbsence else { continue }
+            let writing = standupWriting[space.id]
+            if let writing, StandupSettings.reminderWaits(writingSince: writing, meeting: meeting, now: now) { continue }
             standupRemindedAt[space.id] = now
             save()
+            let body: String
+            if currentStandup(space, now: now) != nil {
+                body = "Your update is written. Click to open and copy it."
+            } else if writing != nil {
+                body = "Your update is still being written. Click to open it."
+            } else if let failure = standupFailure[space.id] {
+                body = "Your update could not be written: \(failure) Click to try again."
+            } else {
+                body = "Click to have the update written."
+            }
             let time = meeting.formatted(date: .omitted, time: .shortened)
-            Notifier.send(kind: .standup, title: "Standup at \(time) · \(space.name)",
-                          body: currentStandup(space, now: now) == nil
-                              ? "Click to have the update written."
-                              : "Your update is written. Click to open and copy it.",
-                          standup: space.id)
+            Notifier.send(kind: .standup, title: "Standup at \(time) · \(space.name)", body: body, standup: space.id)
         }
     }
 
+    /// The two reminders about time: stopped time not logged at the end of the day, and a timer that
+    /// has been running for hours. Called every few seconds; each sends at most once per occasion.
     func noticeTimers() {
         let now = Date()
         // Away from the Mac, the question asked on return covers the running timer.

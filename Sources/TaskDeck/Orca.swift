@@ -6,7 +6,7 @@ struct OrcaRunner: SessionRunner {
     static let id = "orca"
     var id: String { Self.id }
     let label = "Orca"
-    let capabilities: RunnerCapabilities = [.screen, .reveal, .removeWorktree, .addRepository, .startsAlone, .accounts, .message]
+    let capabilities: RunnerCapabilities = [.reveal, .removeWorktree, .addRepository, .startsAlone, .accounts, .message]
     /// Orca knows more ids; these are the two it manages accounts for.
     let agents: [AgentKind] = [.claude, .codex]
     let unavailableHint = "The orca command was not found. Install it from Orca's settings (it goes in /usr/local/bin)."
@@ -173,43 +173,12 @@ struct OrcaRunner: SessionRunner {
             let branch = (row["branch"] as? String ?? "").replacingOccurrences(of: "refs/heads/", with: "")
             // Orca gives times in milliseconds.
             let created = (row["createdAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
-            let agents = row["agents"] as? [[String: Any]] ?? []
-            let latest = agents.max { ($0["updatedAt"] as? Double ?? 0) < ($1["updatedAt"] as? Double ?? 0) }
-            let prompt = (latest?["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return SessionWorktree(id: id, repoId: repoId, repoName: row["repo"] as? String ?? "",
                                    name: row["displayName"] as? String ?? URL(fileURLWithPath: path).lastPathComponent,
                                    branch: branch, path: path, isMain: row["isMainWorktree"] as? Bool ?? false,
                                    createdAt: created, status: Self.status(of: row),
-                                   agentPane: latest?["paneKey"] as? String,
-                                   lastPrompt: (prompt ?? "").isEmpty ? nil : prompt, runner: Self.id)
+                                   runner: Self.id)
         }
-    }
-
-    /// What the agent's terminal shows right now: one screen, as rendered. Nil when the agent's
-    /// terminal cannot be told apart from a plain shell opened beside it: a shell may show
-    /// anything, and this text is sent on to the review.
-    func screen(of tree: SessionWorktree, savedHandle: String?) async -> String? {
-        guard let answer = try? await Self.run(["terminal", "list", "--worktree", "id:\(tree.id)"]) else { return nil }
-        let live = Self.terminals(in: answer)
-        func pane(_ terminal: [String: Any]) -> String? {
-            guard let tab = terminal["tabId"] as? String, let leaf = terminal["leafId"] as? String else { return nil }
-            return "\(tab):\(leaf)"
-        }
-        let found = live.first { tree.agentPane != nil && pane($0) == tree.agentPane }
-            ?? live.first { savedHandle != nil && $0["handle"] as? String == savedHandle }
-            ?? live.filter { $0["agentIdentity"] is String }
-                .max { ($0["lastOutputAt"] as? Double ?? 0) < ($1["lastOutputAt"] as? Double ?? 0) }
-        guard let handle = found?["handle"] as? String,
-              let read = try? await Self.run(["terminal", "read", "--terminal", handle, "--screen"]),
-              let terminal = read["terminal"] as? [String: Any],
-              // A screen that could not be rendered comes back as raw output, which is unreadable
-              // for a program that repaints its lines.
-              terminal["source"] as? String != "screen-unavailable",
-              let rows = terminal["tail"] as? [String] else { return nil }
-        let rule = CharacterSet(charactersIn: "─━═-_ ")
-        let lines = rows.map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
-            .filter { !$0.isEmpty && !$0.unicodeScalars.allSatisfy(rule.contains) }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     static func status(of row: [String: Any]) -> SessionStatus {

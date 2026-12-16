@@ -78,6 +78,20 @@ enum PullRequestOverview {
         .sorted { date($0.pr) > date($1.pr) }
     }
 
+    /// The open ones of a space (every space with nil), what needs the user first, without those
+    /// in `shown`, by id.
+    static func open(_ entries: [PullRequestEntry], space: UUID?, besides shown: Set<String>) -> [PullRequestEntry] {
+        let open = entries.filter { entry in
+            !entry.group.isEnded && !shown.contains(entry.id) && (space.map(entry.spaces.contains) ?? true)
+        }
+        return PullRequestGroup.allCases.flatMap { group in open.filter { $0.group == group } }
+    }
+
+    /// The `TaskPullRequest.id` of a pull request's page, to match one a runner reports.
+    static func id(of page: URL?) -> String? {
+        page.flatMap { CodeReview.pullRequest($0.absoluteString) }.map { TaskPullRequest(slug: $0.slug, number: $0.number).id }
+    }
+
     private static func date(_ pr: TaskPullRequest) -> Date { pr.mergedAt ?? (pr.isOpen ? nil : pr.closedAt) ?? pr.openedAt }
 
     /// The open pull requests of a new search that no task lists, keeping what GitHub already said

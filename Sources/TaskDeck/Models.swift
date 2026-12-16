@@ -124,8 +124,6 @@ struct Project: Identifiable, Codable, Hashable {
     var standup: StandupSettings?
     /// Hours aimed at per working day (Monday to Friday) in this space; nil for no target.
     var dailyTargetHours: Double?
-    /// How much of this space the review may send to Claude: a `ReviewDetail`. Nil is status only.
-    var reviewDetail: String?
     /// The `SessionRunner.id` this space's sessions start in; nil follows the app's default.
     var sessionRunner: String?
     /// The `AgentKind.id` preselected for this space's sessions and used by the agent queue; nil
@@ -331,7 +329,7 @@ struct TimeEntry: Identifiable, Codable, Hashable {
 }
 
 /// Something the user wrote down about a task. Kept on this Mac and never posted to the tracker;
-/// the review and the standup read it, no other AI feature does.
+/// the standup reads it, no other AI feature does.
 struct TaskNote: Identifiable, Codable, Hashable {
     var id = UUID()
     var text = ""
@@ -455,7 +453,7 @@ struct TaskItem: Identifiable, Codable, Hashable {
     var notesText: String { noteList.reversed().map(\.text).joined(separator: "\n") }
 
     /// The notes as facts for Claude, oldest first and dated, so it can tell which are recent.
-    /// Only the review and the standup send them; the caller decides whether the space allows it.
+    /// Only the standup sends them.
     func noteFacts(limit: Int = 8, length: Int = 600) -> [String] {
         noteList.suffix(limit).compactMap { note in
             // On one line: a note's own lists would read as part of the facts around it.

@@ -24,6 +24,14 @@ final class StandupMeetingTests: XCTestCase {
         XCTAssertEqual(before, settings.meetingFor(date(15, 12, 59, 3.21)))
     }
 
+    func testTheReminderWaitsForTheTextButNotLongNorIntoTheMeeting() {
+        let meeting = date(15, 10, 0)
+        XCTAssertTrue(StandupSettings.reminderWaits(writingSince: date(15, 9, 50), meeting: meeting, now: date(15, 9, 51)))
+        XCTAssertFalse(StandupSettings.reminderWaits(writingSince: date(15, 9, 50), meeting: meeting, now: date(15, 9, 52)))
+        // Opened just before the meeting: the reminder goes out while there is still time.
+        XCTAssertFalse(StandupSettings.reminderWaits(writingSince: date(15, 9, 58, 50), meeting: meeting, now: date(15, 9, 59)))
+    }
+
     func testTheNextMeetingAfterThat() {
         let today = settings.meetingFor(date(15, 9, 41))
         XCTAssertNotEqual(today, settings.meetingFor(date(15, 13, 1)))

@@ -386,7 +386,7 @@ struct IssueDetailView: View {
         }
         section("My notes") {
             NotesEditor(notes: Binding(get: { task?.noteList ?? [] }, set: { store.setNotes(taskId, $0) }),
-                        tracker: project?.kind.label, review: project?.review)
+                        tracker: project?.kind.label)
         }
     }
 

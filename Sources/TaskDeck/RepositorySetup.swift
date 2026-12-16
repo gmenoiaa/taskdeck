@@ -208,7 +208,7 @@ enum RepositorySetup {
 
         """
         for file in facts.files {
-            let text = ReviewFacts.redacted(file.text.count > fileLimit ? String(file.text.prefix(fileLimit)) + "\n[cut here]" : file.text)
+            let text = redacted(file.text.count > fileLimit ? String(file.text.prefix(fileLimit)) + "\n[cut here]" : file.text)
             guard out.count + text.count < totalLimit else { continue }
             out += "\n<file path=\"\(file.path)\">\n\(text)\n</file>\n"
         }
@@ -243,7 +243,7 @@ enum RepositorySetup {
         var why = answer.why.trimmingCharacters(in: .whitespacesAndNewlines)
         if !missing.isEmpty { why += " (Left out, not found on GitHub: \(missing.joined(separator: ", ")).)" }
         return RepositoryDraft(workflows: workflows, branch: branch == facts.defaultBranch ? nil : branch, environments: environments,
-                               verifyNotes: Repository.text(ReviewFacts.redacted(answer.verifyNotes)), why: why,
+                               verifyNotes: Repository.text(redacted(answer.verifyNotes)), why: why,
                                questions: answer.questions.compactMap { Repository.text($0) })
     }
 
@@ -258,7 +258,7 @@ enum RepositorySetup {
         let facts = try await GitHub.facts(slug: repository.slug, account: account)
         let answer = try await ClaudeCode.ask(Answer.self, home: home, model: model, system: Claude.system(system, custom: instructions),
                                               user: message(facts), schema: Answer.schema, timeout: 300)
-        var draft = draft(answer.value, facts: facts)
+        var draft = draft(answer, facts: facts)
         guard draft.findsDeploys else { return draft }
         let proposed = draft.applied(to: Repository(slug: repository.slug))
         // Most pull requests go into one branch; the few into others (a release branch) would not be a fair try.
@@ -270,6 +270,24 @@ enum RepositorySetup {
             }
         }
         return draft
+    }
+
+    /// Lines that look like they hold a key, a token or a password, in a repository's files.
+    private static let secret = try! NSRegularExpression(pattern: [
+        "sk-[A-Za-z0-9_-]{16,}", "gh[pousr]_[A-Za-z0-9]{20,}", "github_pat_[A-Za-z0-9_]{20,}",
+        "AKIA[0-9A-Z]{16}", "xox[baprs]-[A-Za-z0-9-]{10,}", "Bearer\\s+[A-Za-z0-9._~+/-]{16,}",
+        "-----BEGIN [A-Z ]*PRIVATE KEY", "eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}",
+        "(?i)(password|passwd|secret|api[_-]?key|access[_-]?key|token)[\"']?\\s*[=:]\\s*[\"']?[^\\s\"']{8,}",
+    ].joined(separator: "|"))
+
+    /// The text without the lines that look like secrets. It lowers the risk and does not remove
+    /// it: a secret in a shape not listed here stays.
+    static func redacted(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let line = String(line)
+            let range = NSRange(line.startIndex..., in: line)
+            return secret.firstMatch(in: line, range: range) == nil ? line : "[a line that looked like a secret was left out]"
+        }.joined(separator: "\n")
     }
 }
 
