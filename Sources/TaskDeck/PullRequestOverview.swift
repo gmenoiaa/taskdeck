@@ -1,6 +1,6 @@
 import Foundation
 
-/// A pull request as the Pull Requests window lists it: once, with every task that lists it.
+/// A pull request as the Inbox and its popup list it: once, with every task that lists it.
 struct PullRequestEntry: Identifiable {
     let pr: TaskPullRequest
     /// The tasks it is on, the ones on the board first; empty for one no task lists.
@@ -13,15 +13,11 @@ struct PullRequestEntry: Identifiable {
 
     /// Whether every word of the search is in its title, address, or a task's ticket or title.
     func matches(_ search: String) -> Bool {
-        let words = search.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return true }
-        let text = ([pr.title ?? "", "\(pr.slug)#\(pr.number)"] + tasks.flatMap { [$0.displayRef, $0.title] })
-            .joined(separator: "\n")
-        return words.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+        WordSearch.matches(search, in: [pr.title, "\(pr.slug)#\(pr.number)"] + tasks.flatMap { [$0.displayRef, $0.title] })
     }
 }
 
-/// Where a pull request stands: the window's sections, in their order.
+/// Where a pull request stands: the Inbox's sections, in their order.
 enum PullRequestGroup: CaseIterable {
     case attention, approved, open, draft, merged, closed
 
@@ -101,6 +97,14 @@ enum PullRequestOverview {
         let ids = Set(all.map(\.id))
         all += known.filter { silent.contains($0.account ?? "") && !ids.contains($0.id) && !listed.contains($0.id) }
         return all
+    }
+}
+
+extension AppStore {
+    /// How many the Inbox lists under "Needs your attention".
+    var pullRequestsNeedingAttention: Int {
+        PullRequestOverview.entries(tasks: tasks, loose: loosePullRequests, spaces: projects)
+            .filter { $0.group == .attention }.count
     }
 }
 

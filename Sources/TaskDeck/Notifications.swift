@@ -124,6 +124,9 @@ extension AppStore {
         let kind: Kind
         /// Nil for a ticket assigned to me that is not on the board: it has no task yet.
         var task: TaskItem?
+        /// The space of a ticket or a review request, which have no task to say it.
+        var ownSpace: UUID?
+        var space: UUID? { task?.projectId ?? ownSpace }
         /// What to show in the task's place when there is none: the ticket's reference and title.
         var title: String?
         var session: AgentSession?
@@ -198,12 +201,13 @@ extension AppStore {
         // One line per ticket, whatever the Dock badge counts: these are what "ticket assigned to
         // you" notifications are about, so they have to be findable here afterwards.
         for ticket in assignedPending {
-            items.append(WaitingItem(id: "assigned-\(ticket.id)", kind: .assigned,
+            items.append(WaitingItem(id: "assigned-\(ticket.id)", kind: .assigned, ownSpace: ticket.projectId,
                                      title: "\(ticket.displayRef) \(ticket.title)",
                                      detail: "Assigned to you, not on the board"))
         }
         for request in reviewRequestsPending {
             items.append(WaitingItem(id: Self.reviewPrefix + request.id, kind: .reviewRequest,
+                                     ownSpace: projects.first { $0.owns(slug: request.slug) }?.id,
                                      title: "\(request.pullRequest.ref) \(request.title)",
                                      detail: request.asks, link: request.link))
         }

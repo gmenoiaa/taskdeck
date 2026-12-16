@@ -22,7 +22,8 @@ struct PullRequestStanding: Equatable {
             + (pr.conflict == true ? [Line(mood: .bad, text: "Merge conflict with its base branch")] : [])
     }
 
-    private static func summary(_ pr: TaskPullRequest) -> String {
+    /// "is open", "has failing checks", "waits for a review".
+    static func summary(_ pr: TaskPullRequest) -> String {
         switch pr.state {
         case "merged": return "is merged"
         case "closed": return "was closed without merging"
