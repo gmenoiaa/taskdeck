@@ -45,6 +45,7 @@ struct OperatorTaskSignal: Equatable {
         var approved: Bool?
         var waiting: Int?
         var unresolved: Int?
+        var sonarIssues: Int?
         var conflict: Bool?
         var headSha: String?
     }
@@ -113,6 +114,9 @@ enum OperatorEvents {
                 if (pr.waiting ?? 0) > (was.waiting ?? 0) || (pr.unresolved ?? 0) > (was.unresolved ?? 0) {
                     found.append((.feedback, now.ref, "New review or comment on \(key)."))
                 }
+                if let issues = pr.sonarIssues, issues > (was.sonarIssues ?? 0) {
+                    found.append((.feedback, now.ref, "SonarQube has \(issues) open issue\(issues == 1 ? "" : "s") on \(key)."))
+                }
                 if pr.approved == true, was.approved != true {
                     found.append((.approved, now.ref, "\(key) was approved."))
                 }
@@ -171,7 +175,7 @@ extension AppStore {
             var prs: [String: OperatorTaskSignal.PullRequest] = [:]
             for pr in task.pullRequestList {
                 prs[pr.id] = .init(state: pr.state, checks: pr.checks, approved: pr.approved, waiting: pr.waiting,
-                                   unresolved: pr.unresolved,
+                                   unresolved: pr.unresolved, sonarIssues: pr.sonarIssues,
                                    conflict: pr.conflict, headSha: pr.headSha)
             }
             signals[task.id] = OperatorTaskSignal(

@@ -761,6 +761,8 @@ struct TaskPullRequest: Identifiable, Codable, Hashable {
     /// Review threads with somebody else in them, a bot too, that nobody marked resolved. A push or
     /// a reply does not take one off: only resolving it on GitHub does.
     var unresolved: Int?
+    /// The new issues SonarQube's comment says are open, also under a passed quality gate.
+    var sonarIssues: Int?
     /// "passing", "failing" or "pending"; nil when the last commit has no checks.
     var checks: String?
     var conflict: Bool?
@@ -779,10 +781,17 @@ struct TaskPullRequest: Identifiable, Codable, Hashable {
     var isOpen: Bool { state == "open" }
     /// Whether a review or a comment still asks something of me.
     var hasFeedbackToAnswer: Bool { (waiting ?? 0) > 0 || (unresolved ?? 0) > 0 }
+    /// Whether anything written about it is left to deal with, by a person or a tool.
+    var hasOpenRemarks: Bool { hasFeedbackToAnswer || sonarLabel != nil }
     /// "1 unresolved comment", "8 unresolved comments"; nil when there is none.
     var unresolvedLabel: String? {
         guard let unresolved, unresolved > 0 else { return nil }
         return unresolved == 1 ? "1 unresolved comment" : "\(unresolved) unresolved comments"
+    }
+    /// "1 open SonarQube issue", "3 open SonarQube issues"; nil when there is none.
+    var sonarLabel: String? {
+        guard let sonarIssues, sonarIssues > 0 else { return nil }
+        return sonarIssues == 1 ? "1 open SonarQube issue" : "\(sonarIssues) open SonarQube issues"
     }
 
     /// Why an open pull request needs a look, in a few words; nil when nothing waits for me.
@@ -795,6 +804,7 @@ struct TaskPullRequest: Identifiable, Codable, Hashable {
             reasons.append(waiting == 1 ? "1 review or comment to answer" : "\(waiting) reviews or comments to answer")
         }
         if let unresolvedLabel { reasons.append(unresolvedLabel) }
+        if let sonarLabel { reasons.append(sonarLabel) }
         if checks == "failing" { reasons.append("checks failed") }
         if conflict == true { reasons.append("merge conflict") }
         return reasons.isEmpty ? nil : reasons.joined(separator: ", ")

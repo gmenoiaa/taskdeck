@@ -718,7 +718,7 @@ struct PullRequestBadge: View {
 
     /// One of a task's saved pull requests, as GitHub last had it. The colour says where it
     /// stands: purple merged, grey closed or draft, and for an open one red when its checks fail
-    /// or it conflicts, orange when a review or comment waits for an answer or is unresolved, green when its
+    /// or it conflicts, orange when a review or comment waits for an answer or is unresolved, or SonarQube has open issues, green when its
     /// checks pass or it is approved, blue while checks run or nothing is known yet.
     init(_ pullRequest: TaskPullRequest, compact: Bool = false) {
         switch pullRequest.state {
@@ -726,7 +726,7 @@ struct PullRequestBadge: View {
         case "closed": color = .secondary
         default:
             if pullRequest.checks == "failing" || pullRequest.conflict == true { color = .red }
-            else if pullRequest.hasFeedbackToAnswer { color = .orange }
+            else if pullRequest.hasOpenRemarks { color = .orange }
             else if pullRequest.draft == true { color = .secondary }
             else if pullRequest.checks == "pending" || pullRequest.checkedAt == nil { color = .blue }
             else if pullRequest.checks == "passing" || pullRequest.approved == true { color = .green }

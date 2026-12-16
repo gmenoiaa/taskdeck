@@ -52,6 +52,7 @@ enum OperatorActions {
             found.append("\(waiting) review\(waiting == 1 ? "" : "s") or comment\(waiting == 1 ? "" : "s") wait for an answer")
         }
         if let unresolved = pr.unresolvedLabel { found.append("it has \(unresolved)") }
+        if let sonar = pr.sonarLabel { found.append("it has \(sonar)") }
         return found
     }
 

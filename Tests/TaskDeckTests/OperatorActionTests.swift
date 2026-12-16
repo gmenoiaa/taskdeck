@@ -26,6 +26,9 @@ final class OperatorActionTests: XCTestCase {
         pr.unresolved = 1
         XCTAssertEqual(OperatorActions.mergeBlockers(pr), ["it has 1 unresolved comment"])
         pr = green()
+        pr.sonarIssues = 3
+        XCTAssertEqual(OperatorActions.mergeBlockers(pr), ["it has 3 open SonarQube issues"])
+        pr = green()
         pr.state = "merged"
         XCTAssertEqual(OperatorActions.mergeBlockers(pr), ["it is merged"])
         pr = green()

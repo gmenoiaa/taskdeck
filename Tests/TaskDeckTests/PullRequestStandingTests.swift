@@ -122,6 +122,31 @@ final class PullRequestStandingTests: XCTestCase {
         XCTAssertEqual(PullRequestStanding(pr).headline, "Pull request #7 waits for a review")
     }
 
+    private func sonar(_ issues: String, project: String = "shop", bot: Bool = true) -> [String: Any] {
+        ["author": ["__typename": bot ? "Bot" : "User", "login": bot ? "sonarqubecloud" : "sonary"], "body": """
+        ## [![Quality Gate Passed](https://x/qg.png 'Quality Gate Passed')](https://sonarcloud.io/dashboard?id=\(project)&pullRequest=7) **Quality Gate passed**
+        Issues
+        ![](https://x/passed.png '') [\(issues)](https://sonarcloud.io/project/issues?id=\(project)&pullRequest=7)
+        ![](https://x/accepted.png '') [5 Accepted issues](https://sonarcloud.io/project/issues?id=\(project)&pullRequest=7)
+        """]
+    }
+
+    func testSonarIssuesAreReadFromItsLastComment() {
+        XCTAssertEqual(GitHub.sonarIssues(in: [sonar("13 New issues"), sonar("3 New issues")]), 3)
+        XCTAssertEqual(GitHub.sonarIssues(in: [sonar("1 New issue"), sonar("2 New issues", project: "api")]), 3)
+        XCTAssertEqual(GitHub.sonarIssues(in: [sonar("0 New issues")]), 0)
+        XCTAssertNil(GitHub.sonarIssues(in: [sonar("3 New issues"), sonar("C Reliability Rating on New Code")]), "a failed gate gives no count")
+        XCTAssertNil(GitHub.sonarIssues(in: [sonar("3 New issues", bot: false)]))
+    }
+
+    func testOpenSonarIssuesAskForALookUnderAPassedGate() {
+        let pr = pr { $0.approved = true; $0.checks = "passing"; $0.sonarIssues = 3 }
+        XCTAssertEqual(PullRequestStanding(pr).headline, "Pull request #7 has 3 open SonarQube issues")
+        XCTAssertEqual(PullRequestStanding(pr).lines.last, .init(mood: .waiting, text: "3 open SonarQube issues"))
+        XCTAssertEqual(PullRequestGroup.of(pr), .attention)
+        XCTAssertTrue(PullRequestAsk.fitting(pr).contains(.feedback))
+    }
+
     func testLongListsAreCut() {
         XCTAssertEqual(PullRequestStanding.list(["a", "b", "c", "d"]), "a, b, c and d")
         XCTAssertEqual(PullRequestStanding.list(["a", "b", "c", "d", "e"]), "a, b, c and 2 more")

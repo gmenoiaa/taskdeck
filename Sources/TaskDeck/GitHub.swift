@@ -69,6 +69,8 @@ enum GitHub {
         let answeredAt: Date?
         /// Review threads nobody marked resolved, whoever wrote in them (`TaskPullRequest.unresolved`).
         var unresolved = 0
+        /// The new issues SonarQube says are open; nil when it has not commented.
+        var sonarIssues: Int?
 
         /// What came after the last push or reply and still asks something of the developer.
         /// An approval asks nothing, and it settles what the same reviewer wrote before it:
@@ -81,6 +83,28 @@ enum GitHub {
                     && item.at > (approvedAt[item.author] ?? .distantPast)
             }
         }
+    }
+
+    /// The open issues in SonarQube's comments, oldest comment first; nil when none gives a number.
+    /// A passed quality gate can still have some. Read from the comment, not from its check: the
+    /// check goes with every push until the next analysis, and the issues do not. A repository of
+    /// several SonarQube projects gets a comment for each, and only the last one of each counts.
+    static func sonarIssues(in comments: [[String: Any]]) -> Int? {
+        func first(_ pattern: String, in text: String) -> String? {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range(at: 1), in: text) else { return nil }
+            return String(text[range])
+        }
+        var open: [String: Int] = [:]
+        for comment in comments {
+            guard let who = comment["author"] as? [String: Any], who["__typename"] as? String == "Bot",
+                  (who["login"] as? String)?.lowercased().hasPrefix("sonar") == true,
+                  let body = comment["body"] as? String else { continue }
+            // A failed gate lists what failed in place of the count: its check says the rest.
+            open[first("[?&]id=([^&)\\s]+)", in: body) ?? ""] = first("\\[(\\d+) New issues?\\]", in: body).flatMap { Int($0) }
+        }
+        return open.isEmpty ? nil : open.values.reduce(0, +)
     }
 
     /// Everything one question to GitHub says about a pull request.
@@ -436,7 +460,8 @@ enum GitHub {
         let approved = !changes && (decision == "APPROVED" || (decision == nil && decisions.values.contains("APPROVED")))
         let feedback = PullRequestFeedback(number: pr["number"] as? Int ?? number, state: state.lowercased(),
                                            approved: approved, changesRequested: changes,
-                                           items: items.sorted { $0.at < $1.at }, answeredAt: answered, unresolved: unresolved)
+                                           items: items.sorted { $0.at < $1.at }, answeredAt: answered, unresolved: unresolved,
+                                           sonarIssues: sonarIssues(in: nodes(pr["comments"])))
         func date(_ key: String) -> Date? { (pr[key] as? String).flatMap(iso.date) }
         let detail = PullRequestDetail(number: feedback.number, title: pr["title"] as? String ?? "",
                                        body: pr["body"] as? String ?? "", state: feedback.state,
