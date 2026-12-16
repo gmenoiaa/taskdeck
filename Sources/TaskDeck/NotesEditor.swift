@@ -7,8 +7,6 @@ struct NotesEditor: View {
     @Binding var notes: [TaskNote]
     /// The tracker's name, for the line that says where notes do not go.
     var tracker: String?
-    /// The space's review level: at status only the review leaves the notes out.
-    var review: ReviewDetail?
 
     @State private var draft = ""
     @State private var editing: UUID?
@@ -44,13 +42,10 @@ struct NotesEditor: View {
         }
     }
 
-    // What the line promises is what `ReviewFacts` and `StandupFacts` do: keep the two in step.
+    // What the line promises is what `StandupFacts` does: keep them in step.
     private var caption: String {
-        let kept = "Saved only on this Mac and never posted to \(tracker ?? "a tracker")."
-        let read = review == .status
-            ? " The standup update reads them. The review does not, while this space's review is set to status only."
-            : " The review and the standup update read them, so they go to Claude with the task. No other AI feature gets them."
-        return kept + read
+        "Saved only on this Mac and never posted to \(tracker ?? "a tracker")."
+            + " The standup update reads them, so they go to Claude with the task. No other AI feature gets them."
     }
 
     private func add() {

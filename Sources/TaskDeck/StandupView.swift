@@ -177,12 +177,11 @@ struct StandupView: View {
             writtenAt = now
             since = settings.periodStart(for: now)
             summarise()
-            write()
+            if store.standupWriting[spaceId] == nil { write() } else { follow() }
         }
     }
 
-    /// Reads the space's open tickets again, then writes the update: by Claude, or as a plain list
-    /// when there is no API key.
+    /// Writes the update again, showing it as it comes.
     private func write() {
         guard let space else { return }
         let period = since
@@ -197,37 +196,38 @@ struct StandupView: View {
             }
             let before = text
             phase = "Reading \(space.kind.label) tickets again…"
-            let result = await store.refreshSpace(space.id)
-            guard !Task.isCancelled else { return }
-            refreshNote = result.failed == 0 ? nil
-                : "\(result.failed) of \(result.total) tickets could not be read from \(space.kind.label), so their last saved copy is used."
-            summarise()
-            let facts = StandupFacts(space: store.project(spaceId) ?? space, since: period, store: store)
-            guard let key = Claude.apiKey() else {
-                text = facts.plain
-                writtenFor = period
-                return
-            }
-            let request = facts.request(instructions: store.aiInstructions)
-            phase = "Claude is writing…"
-            text = ""
             do {
-                for try await chunk in Claude.stream(apiKey: key, model: store.claudeModel,
-                                                     system: request.system, user: request.user) {
-                    text += chunk
-                }
-                // A cancelled stream just ends, which would pass half an answer for a whole one.
-                try Task.checkCancellation()
-                text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let written = try await store.draftStandup(space, since: period) { failed, total in
+                    refreshNote = failed == 0 ? nil
+                        : "\(failed) of \(total) tickets could not be read from \(space.kind.label), so their last saved copy is used."
+                    summarise()
+                    phase = "Claude is writing…"
+                    text = ""
+                } onText: { text = $0 }
+                text = written
                 writtenFor = period
                 keep()
             } catch is CancellationError {
                 text = before
             } catch {
                 // The earlier text stays when a new one fails; with none, the plain list stands in.
-                text = before.isEmpty ? facts.plain : before
+                text = before.isEmpty ? StandupFacts(space: store.project(spaceId) ?? space, since: period, store: store).plain : before
                 self.error = "Claude could not write the update: \(error.localizedDescription)"
             }
+        }
+    }
+
+    /// The update is already being written ahead of the reminder: waits for that one, rather than
+    /// asking Claude for a second, then shows it. Had it failed, this window writes its own.
+    private func follow() {
+        writer?.cancel()
+        writer = Task {
+            writing = true
+            phase = "Claude is writing…"
+            while store.standupWriting[spaceId] != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+            writing = false
+            phase = nil
+            if !Task.isCancelled { start() }
         }
     }
 

@@ -57,6 +57,25 @@ final class PullRequestOverviewTests: XCTestCase {
                        [.attention, .approved, .draft, .open, .open, .merged, .closed])
     }
 
+    func testOpenOnesOfASpaceComeByUrgencyWithoutThoseShownAlready() {
+        let shop = UUID(), other = UUID()
+        var failing = pr(1), draft = pr(4)
+        failing.checks = "failing"
+        draft.draft = true
+        let entries = PullRequestOverview.entries(
+            tasks: [task("A", [failing, pr(2), pr(3, "merged"), draft], space: shop), task("B", [pr(5)], space: other),
+                    task("Old", [pr(6)], space: shop, archived: true)],
+            loose: [pr(7)], spaces: [])
+        XCTAssertEqual(PullRequestOverview.open(entries, space: nil, besides: []).map(\.pr.number), [1, 7, 6, 5, 2, 4])
+        XCTAssertEqual(PullRequestOverview.open(entries, space: shop, besides: ["acme/shop#2"]).map(\.pr.number), [1, 6, 4])
+    }
+
+    func testAPageGivesTheIdWhateverItsCase() {
+        XCTAssertEqual(PullRequestOverview.id(of: URL(string: "https://github.com/Acme/Shop/pull/12")), pr(12).id)
+        XCTAssertNil(PullRequestOverview.id(of: URL(string: "https://github.com/acme/shop")))
+        XCTAssertNil(PullRequestOverview.id(of: nil))
+    }
+
     func testSearchLooksAtThePullRequestAndItsTasks() {
         var one = pr(12)
         one.title = "Fix the cart"

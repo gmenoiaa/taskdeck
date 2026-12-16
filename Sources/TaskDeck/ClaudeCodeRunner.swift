@@ -313,8 +313,6 @@ struct ClaudeCodeRunner: SessionRunner {
         await MainActor.run { TerminalApp.open(file) }
     }
 
-    func screen(of tree: SessionWorktree, savedHandle: String?) async -> String? { nil }
-
     // MARK: Status
 
     /// Every background session of the default Claude home and of the homes sessions were started
@@ -350,7 +348,7 @@ struct ClaudeCodeRunner: SessionRunner {
         return SessionWorktree(id: worktreeId(short: short, home: home), repoId: repo,
                                repoName: URL(fileURLWithPath: repo).lastPathComponent, name: name, branch: branch,
                                path: cwd, isMain: cwd == repo, createdAt: created, status: status(of: row),
-                               agentPane: nil, lastPrompt: nil, runner: Self.id)
+                               runner: Self.id)
     }
 
     /// `state` is working, blocked, done, failed or stopped; `status` is busy, waiting or idle.

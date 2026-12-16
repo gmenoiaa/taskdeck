@@ -78,24 +78,16 @@ final class AppStore {
     var ignoredAssigned: Set<String> = []
     /// When the end-of-day reminder about unlogged time was last sent.
     @ObservationIgnored var unloggedRemindedAt: Date?
-    /// What the last review found, over every space.
-    var review: Review?
-    /// The Claude home whose login runs the review, as typed; empty for the default one.
-    var reviewHome = ""
-    var reviewModel = ClaudeCode.defaultModel
-    /// Whether a session that stops starts a review by itself.
-    var reviewWhenSessionStops = false
-    var reviewing = false
-    /// Review lines the user dismissed, by task id, with what each was about (`ReviewItem.key`).
-    var reviewDismissed: [String: String] = [:]
-    /// When a review last started, so automatic ones keep their distance.
-    @ObservationIgnored var reviewRanAt: Date?
-    /// Exactly what the last request to Claude held, to be read in the app. Not saved.
-    var lastReviewPrompt: String?
     /// The last standup update written for each space, by space id.
     var standups: [UUID: StandupNote] = [:]
     /// When each space's standup reminder was last sent, so it comes once a day.
     @ObservationIgnored var standupRemindedAt: [UUID: Date] = [:]
+    /// The standup updates being written now, in a window or ahead of the reminder, since when.
+    var standupWriting: [UUID: Date] = [:]
+    /// The meeting each space's update was last written ahead for, so a failure is not tried again
+    /// every few seconds, and why it failed. Not saved.
+    @ObservationIgnored var standupTried: [UUID: Date] = [:]
+    @ObservationIgnored var standupFailure: [UUID: String] = [:]
     /// A space whose standup window should open: set by the menu bar, a command, the overview or a
     /// notification, and cleared once the window is asked for (`StandupOpener`). Not saved.
     var openStandup: UUID?
@@ -169,8 +161,6 @@ final class AppStore {
     /// GitHub since launch. The description is not saved, so a standup asks again for recent ones.
     @ObservationIgnored private var pullRequestDetails: [URL: GitHub.PullRequestDetail] = [:]
     @ObservationIgnored private var pullRequestAsked: [String: Date] = [:]
-    /// Reviews and comments on the tasks' pull requests, by the pull request's page.
-    @ObservationIgnored private var pullRequestFeedback: [URL: GitHub.PullRequestFeedback] = [:]
     /// When GitHub was last asked about each pull request, by `TaskPullRequest.id`, since launch.
     @ObservationIgnored private var pullRequestPolled: [String: Date] = [:]
     @ObservationIgnored private var pollingPullRequests = false
@@ -219,11 +209,6 @@ final class AppStore {
         /// Keyed by the space's UUID string: dictionaries with UUID keys encode as arrays.
         var standups: [String: StandupNote]?
         var standupRemindedAt: [String: Date]?
-        var review: Review?
-        var reviewHome: String?
-        var reviewModel: String?
-        var reviewWhenSessionStops: Bool?
-        var reviewDismissed: [String: String]?
         var overviewLayout: [OverviewSlot]?
         var codeReviewPrompt: String?
         var sessionRunner: String?
@@ -629,11 +614,6 @@ final class AppStore {
         goals = snap.goals ?? []
         standups = Self.byUUID(snap.standups)
         standupRemindedAt = Self.byUUID(snap.standupRemindedAt)
-        review = snap.review
-        reviewHome = snap.reviewHome ?? ""
-        reviewModel = snap.reviewModel ?? ClaudeCode.defaultModel
-        reviewWhenSessionStops = snap.reviewWhenSessionStops ?? false
-        reviewDismissed = snap.reviewDismissed ?? [:]
         overviewLayout = snap.overviewLayout ?? []
         codeReviewPrompt = snap.codeReviewPrompt ?? ""
         sessionRunner = snap.sessionRunner ?? Runners.defaultId
@@ -692,9 +672,6 @@ final class AppStore {
                             goals: goals.isEmpty ? nil : goals,
                             standups: standups.isEmpty ? nil : Self.byString(standups),
                             standupRemindedAt: standupRemindedAt.isEmpty ? nil : Self.byString(standupRemindedAt),
-                            review: review, reviewHome: reviewHome.isEmpty ? nil : reviewHome,
-                            reviewModel: reviewModel, reviewWhenSessionStops: reviewWhenSessionStops,
-                            reviewDismissed: reviewDismissed.isEmpty ? nil : reviewDismissed,
                             overviewLayout: overviewLayout.isEmpty ? nil : overviewLayout,
                             codeReviewPrompt: codeReviewPrompt.isEmpty ? nil : codeReviewPrompt,
                             sessionRunner: sessionRunner, sessionAgent: sessionAgent)
@@ -1505,7 +1482,6 @@ final class AppStore {
             var pr = old
             pr.take(report)
             if let page = pr.url {
-                pullRequestFeedback[page] = report.feedback
                 pullRequestDetails[page] = report.detail
             }
             noticePullRequest(report, old: old, new: &pr, task: tasks[i], announce: !said && !tasks[i].archived)
@@ -1544,11 +1520,6 @@ final class AppStore {
               let j = tasks[i].pullRequests?.firstIndex(where: { $0.id == id }) else { return }
         tasks[i].pullRequests?[j].hidden = true
         save()
-    }
-
-    /// Reviews and comments on a session's open pull request, as last read from GitHub.
-    func feedback(of session: AgentSession) -> GitHub.PullRequestFeedback? {
-        status(of: session)?.prURL.flatMap { pullRequestFeedback[$0] }
     }
 
     /// Matches worktrees created in Orca to tasks: same space, and the ticket reference in the name or branch.

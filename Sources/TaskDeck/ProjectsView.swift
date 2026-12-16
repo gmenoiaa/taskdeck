@@ -223,14 +223,6 @@ struct ProjectEditor: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    Section("Review") {
-                        Picker("Review sends", selection: Binding(get: { project.review },
-                                                                  set: { project.reviewDetail = $0 == .status ? nil : $0.rawValue })) {
-                            ForEach(ReviewDetail.allCases) { Text($0.label).tag($0) }
-                        }
-                        Text(project.review.hint + " One Claude login reviews every space (Settings, Review), so this is what that login gets to see of this space.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                     Section("First message to the agent") {
                         TextEditor(text: Binding(get: { project.sessionPrompt ?? "" }, set: { project.sessionPrompt = $0 }))
                             .font(.callout.monospaced())
@@ -372,6 +364,10 @@ struct StandupSection: View {
                     Text("No reminder").tag(0)
                     ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) minutes before").tag($0) }
                 }
+                Text(settings.remindMinutes > 0
+                     ? "The update is written by itself when the reminder is due, and the reminder comes once it is ready to copy. The space's tickets are read again and go to Claude with your notes on them, as when you write it yourself. Nothing is posted."
+                     : "With no reminder the update is written only when you open it.")
+                    .font(.caption).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Instructions for this space's update")
                     TextEditor(text: $settings.instructions)

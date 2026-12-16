@@ -128,8 +128,6 @@ struct CodexRunner: SessionRunner {
         try? await Self.run(Self.resumeLine(account: session.githubAccount ?? ""), in: path, script: checkout.script)
     }
 
-    func screen(of tree: SessionWorktree, savedHandle: String?) async -> String? { nil }
-
     // MARK: Status
 
     /// The checkouts that still exist, each with what Codex is doing in it.
@@ -153,7 +151,7 @@ struct CodexRunner: SessionRunner {
                 branch: await GitHub.branch(at: checkout.path), path: checkout.path,
                 isMain: checkout.path == checkout.repo, createdAt: checkout.startedAt,
                 status: Self.status(open: open, turn: turn, age: Date().timeIntervalSince(checkout.startedAt)),
-                agentPane: nil, lastPrompt: nil, runner: Self.id))
+                runner: Self.id))
         }
         return out
     }

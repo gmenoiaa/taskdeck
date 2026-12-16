@@ -132,8 +132,6 @@ struct ClaudeDesktopRunner: SessionRunner {
         _ = await MainActor.run { NSWorkspace.shared.open(app) }
     }
 
-    func screen(of tree: SessionWorktree, savedHandle: String?) async -> String? { nil }
-
     // MARK: Status
 
     /// The checkouts handed to the app that still exist, each with what the session in it is
@@ -163,7 +161,7 @@ struct ClaudeDesktopRunner: SessionRunner {
                 repoName: URL(fileURLWithPath: checkout.repo).lastPathComponent, name: checkout.name,
                 branch: await GitHub.branch(at: folder), path: folder, isMain: checkout.path == checkout.repo,
                 createdAt: checkout.startedAt, status: row.map(ClaudeCodeRunner.status) ?? SessionStatus(kind: .idle),
-                agentPane: nil, lastPrompt: nil, runner: Self.id))
+                runner: Self.id))
         }
         return out
     }

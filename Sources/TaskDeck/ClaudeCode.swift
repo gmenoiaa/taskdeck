@@ -4,25 +4,6 @@ import Foundation
 /// is charged to the login of a Claude home: the same usage limits its sessions draw from.
 /// One question, one structured answer, no tools.
 enum ClaudeCode {
-    /// The models offered for the review, by the names the command accepts for "the current one".
-    static let models: [(id: String, label: String)] = [
-        ("haiku", "Haiku — fastest, lightest on the usage limits"),
-        ("sonnet", "Sonnet — balanced"),
-        ("opus", "Opus — most careful, heaviest on the usage limits"),
-    ]
-    static let defaultModel = "sonnet"
-
-    struct Answer<Value: Decodable> {
-        var value: Value
-        /// Everything read, cached parts included.
-        var inputTokens: Int
-        var outputTokens: Int
-        /// What the command says the request would cost at API prices. With a subscription login
-        /// nothing is billed; the figure only shows the size.
-        var cost: Double?
-        var model: String?
-    }
-
     enum Failure: LocalizedError {
         case notInstalled
         case homeMissing(String)
@@ -67,13 +48,13 @@ enum ClaudeCode {
     /// `home` is a Claude home as typed ("~/.claude-work"); empty means the default one.
     /// `schema` is the JSON Schema the answer has to match.
     static func ask<Value: Decodable>(_ type: Value.Type, home: String, model: String, system: String,
-                                      user: String, schema: [String: Any], timeout: TimeInterval = 120) async throws -> Answer<Value> {
+                                      user: String, schema: [String: Any], timeout: TimeInterval = 120) async throws -> Value {
         guard let executable else { throw Failure.notInstalled }
         let typed = home.trimmingCharacters(in: .whitespaces)
         let environment = try environment(home: home)
         let schemaText = String(data: try JSONSerialization.data(withJSONObject: schema), encoding: .utf8) ?? "{}"
         // An empty folder of its own: no project instructions or settings are picked up from it.
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("taskdeck-review", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("taskdeck-ask", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let result = try await Shell.run(executable, [
@@ -106,12 +87,6 @@ enum ClaudeCode {
         guard let value = try? JSONDecoder().decode(Value.self, from: payload) else {
             throw Failure.failed("Claude's answer was not in the expected form.")
         }
-        let usage = reply["usage"] as? [String: Any] ?? [:]
-        func count(_ key: String) -> Int { (usage[key] as? NSNumber)?.intValue ?? 0 }
-        return Answer(value: value,
-                      inputTokens: count("input_tokens") + count("cache_creation_input_tokens") + count("cache_read_input_tokens"),
-                      outputTokens: count("output_tokens"),
-                      cost: (reply["total_cost_usd"] as? NSNumber)?.doubleValue,
-                      model: (reply["modelUsage"] as? [String: Any])?.keys.sorted().first)
+        return value
     }
 }

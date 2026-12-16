@@ -102,6 +102,8 @@ struct OverviewView: View {
         }
         .softScrollEdges()
         .task { await store.refreshSessionStatuses() }
+        // As the toolbar's popup does: the ones on no task, and an archived task's, are read at no other time.
+        .task { await store.refreshAllPullRequests(force: false) }
     }
 
     @ViewBuilder
@@ -109,8 +111,6 @@ struct OverviewView: View {
         switch widget {
         case .standup: standup(now: moment.now)
         case .time: time(moment)
-        // Draws its own title, which carries its buttons.
-        case .review: ReviewSection(spaceId: spaceId, onDetails: onDetails)
         case .chart: chart(moment)
         case .calendar:
             section(.calendar) {
@@ -321,6 +321,9 @@ struct OverviewView: View {
                     Label("Written", systemImage: "checkmark.circle.fill")
                         .font(.caption).foregroundStyle(.green)
                         .help("An update for this meeting is saved. Open it to copy or write it again.")
+                } else if store.standupWriting[space.id] != nil {
+                    ProgressView().controlSize(.small)
+                    Text("Writing…").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 12)
                 if let note {
@@ -331,7 +334,7 @@ struct OverviewView: View {
                     .controlSize(.small)
                     .help("Copy the update to paste in the team's chat")
                 }
-                Button(note == nil ? "Write update" : "Open update") { store.openStandup = space.id }
+                Button(note == nil && store.standupWriting[space.id] == nil ? "Write update" : "Open update") { store.openStandup = space.id }
                     .controlSize(.small)
             }
             if let note {
@@ -444,41 +447,51 @@ struct OverviewView: View {
 
     // MARK: Sessions
 
+    /// Who waits for the user and who works, then every open pull request the app knows, with or
+    /// without a session: one added by its link, found on GitHub or on another task counts as much.
     @ViewBuilder
     private var sessions: some View {
         let rows = sessionRows
-        let waiting = rows.filter { $0.status.kind == .yourTurn }
+        let waiting = rows.filter { store.waitsForMe($0.status, on: $0.task) }
+        // One still running on a finished task is worth seeing: it goes on using its slot.
         let working = rows.filter { $0.status.kind == .working }
         let monitoring = rows.filter { $0.status.kind == .monitoring }
-        // A session that is working, monitoring or waiting is listed there, even when it also has an open pull request.
-        let open = rows.filter { $0.status.kind == .prOpen }
+        // A pull request whose badge is on a row above is not listed a second time.
+        let above = Set((waiting + working + monitoring).compactMap { PullRequestOverview.id(of: $0.status.prURL) })
+        let open = PullRequestOverview.open(
+            PullRequestOverview.entries(tasks: store.tasks, loose: store.loosePullRequests, spaces: store.projects),
+            space: spaceId, besides: above)
         section(.sessions) {
             if store.sessionStatuses == nil {
                 Text("\(store.runner(for: nil).label) is not answering, so session status is unknown.").foregroundStyle(.secondary)
             } else if waiting.isEmpty && working.isEmpty && monitoring.isEmpty && open.isEmpty {
                 Text(rows.isEmpty ? "No task on the board has a session." : "Nothing is waiting for you, working, monitoring, or open for review.")
                     .foregroundStyle(.secondary)
-            } else {
-                group("Waiting for you", waiting)
-                group("Working", working)
-                group("Monitoring", monitoring)
-                group("Open pull requests", open)
+            }
+            group("Waiting for you", waiting)
+            group("Working", working)
+            group("Monitoring", monitoring)
+            if !open.isEmpty {
+                groupHeading("Open pull requests", open.count)
+                ForEach(open) { entry in
+                    pullRequestRow(entry, session: rows.first { PullRequestOverview.id(of: $0.status.prURL) == entry.id })
+                }
             }
         }
+    }
+
+    private func groupHeading(_ title: String, _ count: Int) -> some View {
+        Text("\(title) · \(count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
     }
 
     @ViewBuilder
     private func group(_ title: String, _ rows: [SessionRow]) -> some View {
         if !rows.isEmpty {
-            Text("\(title) · \(rows.count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            groupHeading(title, rows.count)
             ForEach(rows) { row in
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        taskButton(row.task)
-                        Text("\(row.session.repoName) · \(row.session.name)")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer(minLength: 8)
+                sessionLine("\(row.session.repoName) · \(row.session.name)") {
+                    taskButton(row.task)
+                } badges: {
                     // The same pills as on a board card: the pull request's tells how it stands, the
                     // session's opens it in its runner. A pull request the task does not list is a link.
                     SessionBadges(session: row.session, status: row.status,
@@ -486,10 +499,50 @@ struct OverviewView: View {
                                   pullRequests: row.task.pullRequestList.filter { $0.url != nil && $0.url == row.status.prURL },
                                   task: row.task.id)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
             }
         }
+    }
+
+    /// An open pull request by the task it is on, or by its own title when it is on none. Its
+    /// title is in the second line, since a task can have several here.
+    private func pullRequestRow(_ entry: PullRequestEntry, session row: SessionRow?) -> some View {
+        let pr = entry.pr
+        // Of several tasks, the one its session works on, else one not finished yet.
+        let task = row?.task ?? entry.tasks.first { !store.isDone($0) } ?? entry.tasks.first
+        let space = store.project(task?.projectId ?? entry.spaces.first)
+        let repository = pr.slug.split(separator: "/").last.map(String.init) ?? pr.slug
+        let facts = [repository, task == nil ? "on no task" : pr.title ?? "",
+                     task.map(store.isDone) == true ? "task is done" : ""]
+        return sessionLine(facts.filter { !$0.isEmpty }.joined(separator: " · ")) {
+            if let task {
+                taskButton(task)
+            } else {
+                Button { if let page = pr.url { Browser.open(page, space: space) } } label: {
+                    Text(verbatim: pr.title ?? "\(pr.slug)#\(pr.number)").lineLimit(1).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open the pull request in the browser")
+            }
+        } badges: {
+            if let row {
+                SessionBadges(session: row.session, status: row.status, space: space, count: 1, pullRequests: [pr], task: task?.id)
+            } else {
+                PullRequestBadges(shown: [pr], space: space, task: task?.id)
+            }
+        }
+    }
+
+    private func sessionLine(_ caption: String, @ViewBuilder title: () -> some View, @ViewBuilder badges: () -> some View) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                title()
+                Text(verbatim: caption).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            badges()
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 
     // MARK: Goals

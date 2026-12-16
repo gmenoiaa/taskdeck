@@ -296,6 +296,12 @@ extension StandupSettings {
     func meetingFor(_ date: Date) -> Date? {
         nextMeeting(after: date.addingTimeInterval(-Self.lateWriting))
     }
+
+    /// Whether the reminder still waits for the update being written since `started`, so it comes
+    /// with the text ready. Not for long, and never into the meeting itself.
+    static func reminderWaits(writingSince started: Date, meeting: Date, now: Date) -> Bool {
+        now.timeIntervalSince(started) < 120 && meeting.timeIntervalSince(now) > 60
+    }
 }
 
 extension AppStore {
@@ -307,5 +313,47 @@ extension AppStore {
     func currentStandup(_ space: Project, now: Date = Date()) -> StandupNote? {
         guard let settings = space.standup, let note = standups[space.id] else { return nil }
         return note.at >= settings.periodStart(for: now).addingTimeInterval(StandupSettings.lateWriting) ? note : nil
+    }
+
+    /// Reads the space's open tickets again, then writes its update: by Claude, or as a plain list
+    /// when there is no API key. Saves nothing. `onRead` gets how many tickets could not be read,
+    /// `onText` the text so far each time Claude adds to it.
+    func draftStandup(_ space: Project, since: Date, onRead: (_ failed: Int, _ total: Int) -> Void = { _, _ in },
+                      onText: (String) -> Void = { _ in }) async throws -> String {
+        standupWriting[space.id] = Date()
+        defer { standupWriting[space.id] = nil }
+        let result = await refreshSpace(space.id)
+        try Task.checkCancellation()
+        onRead(result.failed, result.total)
+        let facts = StandupFacts(space: project(space.id) ?? space, since: since, store: self)
+        guard let key = Claude.apiKey() else { return facts.plain }
+        let request = facts.request(instructions: aiInstructions)
+        var text = ""
+        for try await chunk in Claude.stream(apiKey: key, model: claudeModel, system: request.system, user: request.user) {
+            text += chunk
+            onText(text)
+        }
+        // A cancelled stream just ends, which would pass half an answer for a whole one.
+        try Task.checkCancellation()
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw ToolFailure.failed("The answer was empty.") }
+        return text
+    }
+
+    /// Writes and saves the update for the meeting coming up, with no window open. A failure is
+    /// kept for the reminder to tell; opening the window then tries again.
+    func prepareStandup(_ spaceId: UUID) async {
+        defer { standupWriting[spaceId] = nil }
+        guard let space = project(spaceId), let settings = space.standup else { return }
+        let since = settings.periodStart(for: Date())
+        standupFailure[spaceId] = nil
+        do {
+            let text = try await draftStandup(space, since: since)
+            // One written meanwhile, in the window or on another Mac, may have been edited.
+            guard let now = project(spaceId), currentStandup(now) == nil else { return }
+            setStandup(spaceId, StandupNote(text: text, at: Date(), since: since))
+        } catch {
+            standupFailure[spaceId] = error.localizedDescription
+        }
     }
 }

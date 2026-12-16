@@ -254,6 +254,12 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   window and on the menu bar's label, takes the request. The text saves itself a second after an
   edit. The window can outlive its meeting: an edit made after it keeps the note's old date, or it
   would pass for the next meeting's update, and asking for the standup again starts the next one.
+- When a space's reminder is due, the lead Mac writes the update first (`noticeStandups`,
+  `prepareStandup`) and reminds once it is saved, after two minutes at most and never later than a
+  minute before the meeting, saying so when it is not ready or failed. It is tried once per
+  meeting, never over an update already there, and not at all with the reminder off. The window and
+  this share one writer, `draftStandup`; `standupWriting` says one is at work, so a window opened
+  meanwhile waits for it (`follow`) instead of asking Claude twice.
 - Every saved task opens in the details sheet (`IssueDetailView`), with or without a ticket. One
   with no ticket to fetch (`isLocal`) shows its own description (`TaskItem.draft`) in the
   ticket's place and has no Comments tab; its sessions, pull requests, time and notes are the
@@ -295,6 +301,11 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   them every five minutes; by itself it reads the board's and links new ones only on the lead Mac,
   which announces what is new. Its rows and the task's PRs tab share `PullRequestFacts` and
   `PullRequestChips`.
+- A session is listed as waiting for the user, in the bell and in the dashboard's Agent sessions
+  widget, only while its task is not done (`AppStore.waitsForMe`); its banner is still sent. The
+  widget always shows one working or monitoring, and lists under "Open pull requests" every open
+  one in `PullRequestOverview.entries`, with a session or not, except those whose badge is already
+  on a row above.
 - The toolbar's bell, pull requests and assigned tickets each open a popup first (`PopupList`;
   `WaitingList.swift`, `ToolbarPopups.swift`), with "Show All…" for the Inbox. A button's number is
   counted from the same list its popup shows: the "Needs your attention" group of every space's pull
@@ -506,13 +517,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   helpers live in `Glass.swift`.
 - Colours come from `Theme`; `Theme.accent` (red) is the app tint. Neutral controls pass
   `.tint(nil)`.
-- A task's notes (`TaskItem.noteList`) go to Claude in two places only: the review, where the
-  space's `reviewDetail` is above status only, and the standup update. No other AI feature gets
-  them (explain, estimate, ticket drafts, goals, agent sessions), and a goal's own notes are never
-  sent at all. The UI says exactly this (`NotesEditor`, the review and standup captions) — keep
-  the text and the code in step.
-- The review (`Review.swift`) runs on one Claude Code login for every space, so each space's data
-  goes out only at that space's `reviewDetail` level; anything new it sends must respect the level.
+- A task's notes (`TaskItem.noteList`) go to Claude in one place only, the standup update. No
+  other AI feature gets them (explain, estimate, ticket drafts, goals, agent sessions), and a
+  goal's own notes are never sent at all. The UI says exactly this (`NotesEditor`, the standup
+  caption) — keep the text and the code in step.
 - Comments explain *why*, not *what*. User-facing text is plain English, no marketing tone.
 
 ## Memory and identity files
