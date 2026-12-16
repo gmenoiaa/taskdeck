@@ -23,6 +23,11 @@ struct OperatorScout: Codable, Equatable, Identifiable {
     /// A verifier: the merged pull request it checks in production (`TaskPullRequest.id`).
     var pullRequest: String?
     var prNumber: Int?
+    /// Everything a verifier checks, when it was started by a build that checks a task's merges together.
+    var pullRequests: [String]?
+
+    /// The merges a verifier checks (`TaskPullRequest.id`); empty for a scout.
+    var checks: [String] { pullRequests ?? pullRequest.map { [$0] } ?? [] }
 
     var isVerifier: Bool { pullRequest != nil }
 
@@ -186,12 +191,12 @@ extension AppStore {
             relations = (try? await TicketRelations.fetch(project: project, task: task)) ?? []
         }
         let prompt = OperatorScouts.prompt(task: task, project: project, detail: detail, relations: relations, question: text)
-        let settings = launchSettings(project, repo: repo)
+        let settings = launchSettings(project, slug: repo.slug)
         let session: AgentSession
         do {
             session = try await runner.start(SessionLaunch(
-                repo: repo, name: OperatorScouts.sessionName(), agent: agent(for: project, runner: runner), prompt: prompt,
-                comment: "TaskDeck scout: \(Self.label(task))", home: project?.claudeHome ?? "",
+                repo: repo, name: OperatorScouts.sessionName(), agent: agent(for: project, runner: runner, slug: repo.slug), prompt: prompt,
+                comment: "TaskDeck scout: \(Self.label(task))", home: settings.home,
                 githubAccount: settings.account, readOnly: true, baseBranch: settings.base))
         } catch {
             return .failure("\(runner.label) could not start the scout: \(error.localizedDescription)")
@@ -249,8 +254,9 @@ extension AppStore {
         guard let task = task(scout.task) else { return }
         let ref = BoardTaskRef(id: task.id, ref: task.displayRef, title: task.title)
         if scout.isVerifier {
-            operatorEvents.add(.verifyDone, task: ref, detail: clipped.map { "Verifier \(scout.session.name) for #\(scout.prNumber ?? 0) finished: \(OperatorProduction.gist($0))" }
-                               ?? "Verifier \(scout.session.name) for #\(scout.prNumber ?? 0) ended without an answer.")
+            let names = OperatorProduction.names(deploys(of: task.id).filter { scout.checks.contains($0.pullRequest) })
+            operatorEvents.add(.verifyDone, task: ref, detail: clipped.map { "Verifier \(scout.session.name) for \(names) finished: \(OperatorProduction.gist($0))" }
+                               ?? "Verifier \(scout.session.name) for \(names) ended without an answer.")
             logOperator(.board, "The verifier for “\(Self.label(task))” finished\(clipped == nil ? " without an answer" : "").", task: task.id)
             return
         }

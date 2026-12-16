@@ -28,6 +28,9 @@ struct StartSessionView: View {
     @State private var name = ""
     @State private var claudeHome = ""
     @State private var githubAccount = ""
+    /// The settings last filled in from the repository and its space. A field that still equals
+    /// its value here was not edited, and follows the next repository picked.
+    @State private var adopted = LaunchSettings()
     @State private var prompt = ""
     @State private var loading = true
     @State private var starting = false
@@ -50,7 +53,7 @@ struct StartSessionView: View {
     private var agentKind: AgentKind { AgentKind.find(agent) ?? runner.agents.first ?? .claude }
     /// The agent the space or the app asks for, when this runner cannot start it.
     private var unavailableAgent: String? {
-        let wanted = project?.sessionAgent ?? store.sessionAgent
+        let wanted = store.launchSettings(project, slug: repo?.slug).agent ?? store.sessionAgent
         return runner.agents.contains { $0.id == wanted } ? nil : AgentKind.label(wanted)
     }
     /// The space's own repositories come first in the list; the rest stay reachable below them.
@@ -201,10 +204,6 @@ struct StartSessionView: View {
                         ForEach(Runners.all, id: \.id) { Text($0.label).tag($0.id) }
                     }
                     .onChange(of: runnerId) { Task { await runnerChanged() } }
-                    .onChange(of: repoId) {
-                        // A repository with an account of its own starts with that account.
-                        if let account = store.repository(repos.first { $0.id == repoId }?.slug)?.account { githubAccount = account }
-                    }
                 }
                 Picker("Repository", selection: $repoId) {
                     if repoId.isEmpty { Text(loading ? "Loading…" : "Choose…").tag("") }
@@ -227,6 +226,7 @@ struct StartSessionView: View {
                     }
                 }
                 .disabled(loading)
+                .onChange(of: repoId) { adoptSettings() }
                 if repoId == Self.clone {
                     TextField("GitHub repository", text: $cloneSource, prompt: Text("owner/name or its address"))
                         .help("It is cloned with gh, as the GitHub account chosen below, and added to \(runner.label).")
@@ -265,12 +265,12 @@ struct StartSessionView: View {
                     ForEach(runner.agents, id: \.id) { Text($0.label).tag($0.id) }
                 }
                 if let unavailableAgent {
-                    Text("\(runner.label) cannot start \(unavailableAgent), the default for this space, so \(agentKind.label) is chosen instead.")
+                    Text("\(runner.label) cannot start \(unavailableAgent), the default here, so \(agentKind.label) is chosen instead.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if takesHome {
                     TextField("Claude home", text: $claudeHome, prompt: Text("~/.claude (default)"))
-                        .help("The directory Claude Code keeps its settings, MCP servers and logs in. Remembered for this space.")
+                        .help("The directory Claude Code keeps its settings, MCP servers and logs in. Remembered for this space, unless the repository has its own.")
                     if homeMissing {
                         Text("“\(homeTyped)” is not a directory on this Mac.")
                             .font(.caption).foregroundStyle(.red)
@@ -310,6 +310,7 @@ struct StartSessionView: View {
                 Text("Clone from GitHub…").tag(Self.clone)
             }
         }
+        .onChange(of: remoteRepo) { adoptRemoteAgent() }
         if remoteRepo == Self.clone {
             TextField("GitHub repository", text: $cloneSource, prompt: Text("owner/name or its address"))
                 .help("\(store.hostName(host)) clones it with gh, as the space's GitHub account there, and adds it to \(runnerLabel).")
@@ -329,12 +330,21 @@ struct StartSessionView: View {
             name = Sessions.worktreeName(ref: task.ref, title: detail?.subject ?? task.title)
             prompt = Sessions.prompt(task: task, project: project, detail: detail)
         }
-        claudeHome = project?.claudeHome ?? ""
-        githubAccount = project?.githubAccount ?? ""
-        let chosen = store.runner(for: project)
-        runnerId = chosen.id
-        agent = store.agent(for: project, runner: chosen).id
+        runnerId = store.runner(for: project).id
+        adoptSettings()
         await loadRepos()
+    }
+
+    /// Fills in what the chosen repository says for itself, else what the space says, and leaves
+    /// alone what was typed or picked here.
+    private func adoptSettings() {
+        guard !isRemote else { return }
+        var next = store.launchSettings(project, slug: repo?.slug)
+        next.agent = store.agent(for: project, runner: runner, slug: repo?.slug).id
+        if claudeHome == adopted.home { claudeHome = next.home }
+        if githubAccount == adopted.account { githubAccount = next.account }
+        if agent == adopted.agent || !runner.agents.contains(where: { $0.id == agent }) { agent = next.agent ?? "" }
+        adopted = next
     }
 
     /// Another Mac has other runners and repositories; this Mac's are listed again on the way back.
@@ -346,7 +356,8 @@ struct StartSessionView: View {
             remoteRunnerChanged()
         } else {
             runnerId = store.runner(for: project).id
-            agent = store.agent(for: project, runner: runner).id
+            agent = ""
+            adoptSettings()
             await loadRepos()
         }
     }
@@ -355,15 +366,23 @@ struct StartSessionView: View {
     /// names one.
     private func remoteRunnerChanged() {
         guard isRemote else { return }
-        let agents = remoteRunner?.agents ?? []
-        let wanted = project?.sessionAgent ?? store.sessionAgent
-        agent = agents.contains(wanted) ? wanted : agents.first ?? ""
         let own = project.map { p in remoteRepos.filter(p.owns) } ?? []
         if let task, let guess = Sessions.inferRepository(task: task, detail: detail, among: own.isEmpty ? remoteRepos : own) {
             remoteRepo = guess.id
         } else {
             remoteRepo = ""
         }
+        adoptRemoteAgent()
+    }
+
+    /// The repository's agent, else the space's, where that Mac's runner has it.
+    private func adoptRemoteAgent() {
+        let agents = remoteRunner?.agents ?? []
+        let slug = remoteRepos.first { $0.id == remoteRepo }?.slug
+        let wanted = store.launchSettings(project, slug: slug).agent ?? store.sessionAgent
+        let next = agents.contains(wanted) ? wanted : agents.first ?? ""
+        if agent == adopted.agent || !agents.contains(agent) { agent = next }
+        adopted.agent = next
     }
 
     /// Leaves the session for the other Mac to start; the card says how it goes from there.
@@ -383,7 +402,7 @@ struct StartSessionView: View {
     private func runnerChanged() async {
         guard !isRemote else { return }
         repoId = ""
-        if !runner.agents.contains(where: { $0.id == agent }) { agent = store.agent(for: project, runner: runner).id }
+        adoptSettings()
         await loadRepos()
     }
 
@@ -466,6 +485,8 @@ extension StartSessionView {
             repos = (repos + [repo]).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
         repoId = repo.id
+        // At once: the session starts right after this, before the picker's change is told.
+        adoptSettings()
     }
 
     private func chooseParent() {
@@ -584,11 +605,13 @@ struct GitHubRepositoryList: View {
 /// Chooses which signed-in `gh` account a project's agent sessions use.
 struct GitHubAccountPicker: View {
     @Binding var selection: String
+    /// What choosing none means.
+    var none = "gh's active account"
     @State private var accounts: [String] = []
 
     var body: some View {
         Picker("GitHub account", selection: $selection) {
-            Text("gh's active account").tag("")
+            Text(none).tag("")
             ForEach(options, id: \.self) { Text($0).tag($0) }
         }
         .help("The account the agent's gh commands run as. Accounts come from “gh auth login”.")

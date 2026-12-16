@@ -67,7 +67,7 @@ enum ClaudeCode {
     /// `home` is a Claude home as typed ("~/.claude-work"); empty means the default one.
     /// `schema` is the JSON Schema the answer has to match.
     static func ask<Value: Decodable>(_ type: Value.Type, home: String, model: String, system: String,
-                                      user: String, schema: [String: Any]) async throws -> Answer<Value> {
+                                      user: String, schema: [String: Any], timeout: TimeInterval = 120) async throws -> Answer<Value> {
         guard let executable else { throw Failure.notInstalled }
         let typed = home.trimmingCharacters(in: .whitespaces)
         let environment = try environment(home: home)
@@ -81,7 +81,7 @@ enum ClaudeCode {
             // No tools and no MCP servers: the model only reads what it is given.
             "--tools", "", "--strict-mcp-config", "--no-session-persistence",
             "--model", model, "--system-prompt", system,
-        ], environment: environment, input: Data(user.utf8), directory: folder, timeout: 120)
+        ], environment: environment, input: Data(user.utf8), directory: folder, timeout: timeout)
         if result.timedOut { throw Failure.timedOut }
 
         guard let reply = (try? JSONSerialization.jsonObject(with: result.out)) as? [String: Any] else {

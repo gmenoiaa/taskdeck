@@ -147,8 +147,9 @@ final class BoardTests: XCTestCase {
             readiness: BoardReadiness(verdict: .blocked, reason: "Waits on #2", blockedBy: "#2", at: Date(), stale: false),
             scout: BoardScout(question: "Does it exist?", state: "done", startedAt: Date(), finishedAt: Date(), answer: "Yes"),
             readyToMerge: "#4: green",
-            production: BoardProduction(pullRequest: 4, mergedAt: Date(), state: "passed", deployedAt: Date(), via: "deploy",
-                                        verdict: .passed, reason: "Works", answer: "Saw it"),
+            production: BoardProduction(merges: [.init(
+                repository: "o/web", pullRequest: 4, mergedAt: Date(), state: .passed, deployedAt: Date(), via: "deploy",
+                verdict: .passed, reason: "Works", onlyUserKnows: true, answer: "Saw it")], open: []),
             sessions: [session],
             pullRequests: [BoardPullRequest(pr)])
         let object = try JSONSerialization.jsonObject(with: BoardCoding.encoder.encode(board)) as! [String: Any]
@@ -159,6 +160,10 @@ final class BoardTests: XCTestCase {
         ])
         XCTAssertEqual(Set((object["readiness"] as! [String: Any]).keys), ["verdict", "reason", "blockedBy", "at", "stale"])
         XCTAssertEqual(Set((object["scout"] as! [String: Any]).keys), ["question", "state", "startedAt", "finishedAt", "answer"])
+        let production = object["production"] as! [String: Any]
+        XCTAssertEqual(Set(production.keys), ["state", "waitingFor", "merges"])
+        XCTAssertEqual(Set((production["merges"] as! [[String: Any]])[0].keys),
+                       ["repository", "pullRequest", "mergedAt", "state", "deployedAt", "via", "verdict", "reason", "onlyUserKnows", "answer"])
         let sessionKeys = Set(((object["sessions"] as! [[String: Any]])[0]).keys)
         XCTAssertEqual(sessionKeys, ["id", "runner", "mac", "name", "repository", "startedAt", "queued", "state", "ask", "takesReply", "lastMessage"])
     }

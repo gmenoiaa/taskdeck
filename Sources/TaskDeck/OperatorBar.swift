@@ -346,17 +346,17 @@ struct MergeableBadge: View {
     }
 }
 
-/// On a card whose latest merge the operator follows to production: waiting, in production,
-/// being checked, or the verdict.
+/// On a card with merges the operator follows to production: what the whole task waits for, or
+/// what the check found. The popover lists every merge, and what is still open.
 struct ProductionBadge: View {
     @Environment(AppStore.self) private var store
     let task: TaskItem
     @State private var showing = false
 
     var body: some View {
-        if let production = store.boardProduction(task, detailed: true),
-           let deploy = store.latestDeploy(of: task.id) {
-            let look = Self.look(production)
+        if let production = store.boardProduction(task, detailed: true) {
+            let open = task.pullRequestList.filter(\.isOpen)
+            let look = Self.look(production, open: open)
             Button { showing = true } label: {
                 HStack(spacing: 3) {
                     Image(systemName: look.icon).font(.system(size: 9, weight: .bold))
@@ -370,66 +370,127 @@ struct ProductionBadge: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("Pull request #\(production.pullRequest): \(production.state)")
+            .help(production.waitingFor.isEmpty ? "On the way to production: \(production.state.rawValue)"
+                  : production.waitingFor.joined(separator: "\n"))
             .popover(isPresented: $showing, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Pull request #\(production.pullRequest) in production").font(.headline)
-                    Text(Self.summary(production)).fixedSize(horizontal: false, vertical: true)
-                    if let reason = production.reason {
-                        Text(reason).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    }
-                    if production.verdict == nil, let answer = production.answer {
-                        ScrollView {
-                            Text(answer).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 200)
-                    }
-                    HStack {
-                        if production.deployedAt == nil {
-                            Button("Mark Deployed") {
-                                store.markDeployed(deploy.pullRequest)
-                                showing = false
-                            }
-                            .help("Say this merge is in production, so the operator can check it")
-                        }
-                        Spacer()
-                        if let url = task.pullRequestList.first(where: { $0.id == deploy.pullRequest })?.url {
-                            Link("Open Pull Request", destination: url)
-                        }
-                    }
-                }
-                .padding(14)
-                .frame(width: 340)
+                ProductionDetails(production: production, pullRequests: task.pullRequestList,
+                                  byWorkflows: store.project(task.projectId)?.deploy == .workflows,
+                                  hasInstructions: store.project(task.projectId).map { store.verifyText($0, for: production.merges.map(\.repository)) != nil } ?? false) { store.markDeployed($0) }
             }
         }
     }
 
-    private static func look(_ p: BoardProduction) -> (title: String, icon: String, color: Color) {
-        switch p.verdict {
-        case .passed: return ("Verified", "checkmark.shield", .green)
-        case .failed: return ("Failed in production", "xmark.shield", .red)
-        case .unclear: return ("Unclear in production", "questionmark.diamond", .orange)
-        case nil: break
-        }
+    private static func look(_ p: BoardProduction, open: [TaskPullRequest]) -> (title: String, icon: String, color: Color) {
         switch p.state {
-        case "verifying": return ("Verifying", "magnifyingglass", .teal)
-        case "waiting for deploy": return ("Waiting for deploy", "clock", .secondary)
-        case "deploy not seen": return ("Deploy not seen", "clock.badge.exclamationmark", .orange)
-        default: return ("In production", "shippingbox", .teal)
+        case .waitingForPullRequests:
+            return (open.count == 1 ? "Waiting for #\(open[0].number)" : "Waiting for \(open.count) PRs", "clock", .secondary)
+        case .waitingForDeploy where p.merges.count > 1:
+            return ("\(p.merges.filter { $0.deployedAt != nil }.count) of \(p.merges.count) deployed", "clock", .secondary)
+        default:
+            return look(p.state)
         }
     }
 
-    private static func summary(_ p: BoardProduction) -> String {
-        var text = "Merged \(p.mergedAt.formatted(date: .abbreviated, time: .shortened))."
-        if let at = p.deployedAt {
+    static func look(_ state: BoardProduction.State) -> (title: String, icon: String, color: Color) {
+        switch state {
+        case .passed: ("Verified", "checkmark.shield", .green)
+        case .failed: ("Failed in production", "xmark.shield", .red)
+        case .unclear: ("Unclear in production", "questionmark.diamond", .orange)
+        case .verifying: ("Verifying", "magnifyingglass", .teal)
+        case .waitingForPullRequests, .waitingForDeploy: ("Waiting for deploy", "clock", .secondary)
+        case .notSeen: ("Deploy not seen", "clock.badge.exclamationmark", .orange)
+        case .deployed, .verifierDone: ("In production", "shippingbox", .teal)
+        }
+    }
+}
+
+/// Every pull request between the task and production: the open ones, then each merge with how
+/// far it got and a button to say it is deployed.
+struct ProductionDetails: View {
+    let production: BoardProduction
+    let pullRequests: [TaskPullRequest]
+    /// The space follows deploys by workflows, so a repository with none is worth a word.
+    let byWorkflows: Bool
+    /// There is something to tell a verifier; without it none starts.
+    let hasInstructions: Bool
+    /// Given `TaskPullRequest.id`s.
+    let markDeployed: ([String]) -> Void
+
+    var body: some View {
+        let open = pullRequests.filter(\.isOpen)
+        let waiting = production.merges.filter { $0.deployedAt == nil }.map(\.id)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("On the way to production").font(.headline)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(open) { pr in
+                        row(icon: "arrow.triangle.pull", color: .secondary, name: OperatorProduction.name(pr.slug, pr.number), url: pr.url,
+                            title: pr.title, text: pr.draft == true ? "Draft, not merged yet." : "Open, not merged yet.")
+                    }
+                    ForEach(production.merges) { merge in
+                        let pr = pullRequests.first { $0.id == merge.id }
+                        let look = ProductionBadge.look(merge.state)
+                        VStack(alignment: .leading, spacing: 4) {
+                            row(icon: look.icon, color: look.color, name: merge.name, url: pr?.url, title: pr?.title, text: summary(merge))
+                            if let reason = merge.reason {
+                                Text(reason).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            }
+                            if merge.verdict == nil, let answer = merge.answer {
+                                Text(answer).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if merge.deployedAt == nil {
+                                Button("Mark Deployed") { markDeployed([merge.id]) }
+                                    .controlSize(.small)
+                                    .help("Say this merge is in production")
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 340)
+            .fixedSize(horizontal: false, vertical: true)
+            if waiting.count > 1 {
+                Button("Mark All \(waiting.count) Deployed") {
+                    markDeployed(waiting)
+                }
+                .help("Say every merge listed here is in production")
+            }
+            if !production.waitingFor.isEmpty {
+                Text(hasInstructions ? "The operator checks the task once all of these are in production."
+                     : "There are no instructions for checking these in production (Edit space, After merge), so the operator will not check them.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(width: 360)
+    }
+
+    private func row(icon: String, color: Color, name: String, url: URL?, title: String?, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.caption.weight(.bold)).foregroundStyle(color)
+                if let url { Link(name, destination: url) } else { Text(name) }
+            }
+            .font(.callout.weight(.semibold))
+            if let title { Text(title).font(.callout).lineLimit(2).help(title) }
+            Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func summary(_ merge: BoardProduction.Merge) -> String {
+        var text = "Merged \(merge.mergedAt.formatted(date: .abbreviated, time: .shortened))."
+        if let at = merge.deployedAt {
             text += " In production since \(at.formatted(date: .abbreviated, time: .shortened))"
-            if let via = p.via { text += via == "you" ? ", as you said." : " (\(via))." } else { text += "." }
-        } else if p.state == "deploy not seen" {
-            text += " The space's workflows did not show it deployed within three days."
+            if let via = merge.via { text += via == "you" ? ", as you said." : " (\(via))." } else { text += "." }
+        } else if merge.state == .notSeen {
+            text += " GitHub did not show it deployed within ten days."
+        } else if merge.onlyUserKnows == true, byWorkflows {
+            text += " Its repository has no deploy workflow or environment set (Window, Repositories, where Claude can draft them), so TaskDeck cannot see its deploy."
         } else {
             text += " Not seen in production yet."
         }
-        if p.state == "verifying" { text += " A verifier session is checking it now." }
+        if merge.state == .verifying { text += " A verifier session is checking it now." }
         return text
     }
 }

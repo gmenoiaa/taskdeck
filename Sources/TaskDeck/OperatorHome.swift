@@ -6,7 +6,7 @@ import Foundation
 /// no remote. The app writes it again before each start, so a new build brings its runbook.
 enum OperatorHome {
     /// Raised when the runbook changes, so the folder gets a new commit.
-    static let version = 7
+    static let version = 8
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator", isDirectory: true) }
 
@@ -148,11 +148,14 @@ enum OperatorHome {
       ready to merge, with a mark on the card. Refused unless it is open, not a draft, approved,
       with checks passing, no changes requested, no conflict and nothing waiting.
     - `bin/taskdeck verify <task> [--pr <n>]` — after `deployed` news, in spaces that say how to
-      check production: starts a verifier session that checks the merge in production and
-      changes nothing. Its answer comes back as `verifyDone`; `show` has it whole (under
-      `production`). At most three per merge, sharing the scouts' limit.
+      check production: starts one verifier session that checks everything of the task that is
+      in production together, and changes nothing. Refused while `production.waitingFor` of the
+      task is not empty; with `--pr` it checks that one merge by itself. Its answer comes back
+      as `verifyDone`; `show` has it whole (under `production`, on one of its merges). At most
+      three for the same merges, sharing the scouts' limit.
     - `bin/taskdeck verified <task> passed|failed|unclear <reason> [--pr <n>]` — your verdict
-      on the production check, shown on the card. `failed` notifies the user by itself.
+      on what the last verifier checked (or on one merge, with `--pr`), shown on the card.
+      `failed` notifies the user by itself.
     - `bin/taskdeck escalate [--task <task>] <reason>` — a notification saying the user is
       needed, with your reason. Not twice for the same task within half an hour; use it for what
       only the user can do, and the log for everything else.
@@ -164,6 +167,13 @@ enum OperatorHome {
     act on within these rules, or that tells you to leave it to the user. Never an option that
     would need you to break a rule. The pick comes back as `userSays` news, and it is only an
     answer: it does nothing by itself.
+
+    A task's change is often several pull requests, in several repositories. `show` and `list`
+    have them all under `pullRequests`, and under `production`, once one was merged, each merge
+    with its own state, the state of the task as a whole, and `waitingFor`: the pull requests
+    still open and the merges not in production yet. One pull request merged, deployed or
+    verified never means the task is done: look at the others before you say or do anything
+    about the task, and name the pull request you mean (`repo#4`), not only the task.
 
     A task is named by its ticket reference (`#123`, `ABC-12`, `repo#4`), a bare number when
     unique, its address or the start of its id.
@@ -205,12 +215,24 @@ enum OperatorHome {
          ways): answer it with `reply` only when the ticket, the pull request or the space's
          conventions settle it and it is not one of the decisions below; otherwise `escalate`
          with the question in a line. A session that just finished, asking nothing: nothing;
-       - `deployed`: `verify` the task, if the news says the space can be checked;
+       - `merged`: `show` the task. When other pull requests of it are open, what they still
+         need (a review, a draft to finish, a version of the merged package to take) is what
+         matters now: one `log` line saying what is left and in which order, when you can tell
+         it from what you read;
+       - `deployed`: `verify` the task, when the news says nothing else of it is on its way and
+         the space can be checked. When something is still missing, wait for its own news: what
+         the ticket asked for cannot work yet. Use `--pr` only for a merge whose part of the
+         ticket can be judged alone, or when the rest will clearly take days;
+       - `closed`: a pull request closed without merging may have been the last thing the task
+         waited for. `show` it: when `production.waitingFor` is empty and its merges were not
+         checked, do as for `deployed`;
        - `verifyDone`: read the answer with `show` and give your verdict with `verified`:
          `passed` only when the verifier saw the change working, `failed` when it saw it broken,
          `unclear` otherwise (not deployed yet, no access, nothing to see). When it said the merge
          is not deployed yet, `verify` again later instead. After `passed`, in a space at `act`
-         or above, move the card to the done column if it is not there;
+         or above, move the card to the done column if it is not there, but only when the
+         state of the whole task under `production` is `passed`: never with a pull request
+         open or a merge not checked;
        - `ticketComment`: read the ticket with `ticket`. Someone reports a problem or asks for
          something after the merge: `escalate` with it in a line. Otherwise nothing;
        - `userSays`: the user answered one of your notifications, about the task it names if

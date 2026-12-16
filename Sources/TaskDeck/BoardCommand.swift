@@ -32,7 +32,7 @@ enum BoardCommand {
                                           Say a pull request is ready for the user to merge
       escalate [--task <task>] <reason> [--option <answer>]...
                                           Tell the user they are needed, with up to three answers to pick
-      verify <task> [--pr <n>]            Start a session that checks a deployed merge in production
+      verify <task> [--pr <n>]            Start a session that checks the task's deployed merges in production
       verified <task> passed|failed|unclear <reason> [--pr <n>] [--option <answer>]...
                                           Record the production check's verdict
     A task is its ticket reference (#123, ABC-12, repo#4), its address or the start of its id.

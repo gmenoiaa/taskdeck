@@ -540,7 +540,7 @@ struct ReviewFacts {
     // MARK: Text helpers
 
     /// Lines that look like they hold a key, a token or a password, in agent and terminal text.
-    private static let secret = try! NSRegularExpression(pattern: [
+    nonisolated private static let secret = try! NSRegularExpression(pattern: [
         "sk-[A-Za-z0-9_-]{16,}", "gh[pousr]_[A-Za-z0-9]{20,}", "github_pat_[A-Za-z0-9_]{20,}",
         "AKIA[0-9A-Z]{16}", "xox[baprs]-[A-Za-z0-9-]{10,}", "Bearer\\s+[A-Za-z0-9._~+/-]{16,}",
         "-----BEGIN [A-Z ]*PRIVATE KEY", "eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}",
@@ -549,7 +549,7 @@ struct ReviewFacts {
 
     /// The text without the lines that look like secrets. It lowers the risk and does not remove
     /// it: a secret in a shape not listed here stays.
-    static func redacted(_ text: String) -> String {
+    nonisolated static func redacted(_ text: String) -> String {
         text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
             let line = String(line)
             let range = NSRange(line.startIndex..., in: line)

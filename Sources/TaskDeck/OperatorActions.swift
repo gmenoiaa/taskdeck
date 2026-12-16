@@ -382,7 +382,7 @@ extension AppStore {
         case .failure(let failure): return failure.reply
         case .success(let found): pr = found
         }
-        let account = pr.account ?? project(task.projectId)?.githubAccount
+        let account = pr.account ?? gitHubAccount(project(task.projectId), slug: pr.slug)
         guard let raw = await GitHub.pullRequestForOperator(slug: pr.slug, number: pr.number, account: account),
               let detail = BoardPullRequestDetail.parse(raw, slug: pr.slug) else {
             return .failure("GitHub did not answer for #\(pr.number) (gh missing, offline, or no access with this account).")

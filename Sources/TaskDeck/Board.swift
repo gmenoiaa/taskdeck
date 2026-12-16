@@ -145,7 +145,7 @@ struct BoardTask: Codable, Equatable {
     var scout: BoardScout?
     /// Why the operator said its pull request is ready to merge, while that still holds.
     var readyToMerge: String?
-    /// Its latest merge on the way to production, in spaces that check it.
+    /// Its merges on the way to production and what is still missing, in spaces that check it.
     var production: BoardProduction?
     var sessions: [BoardSession]
     var pullRequests: [BoardPullRequest]
