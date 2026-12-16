@@ -21,6 +21,7 @@ struct PullRequestStanding: Equatable {
         lines = [Self.review(pr, report?.feedback)]
             + (pr.unresolvedLabel.map { [Line(mood: .waiting, text: $0)] } ?? [])
             + [Self.checks(pr, report?.runs)]
+            + (pr.sonarLabel.map { [Line(mood: .waiting, text: $0)] } ?? [])
             + (pr.conflict == true ? [Line(mood: .bad, text: "Merge conflict with its base branch")] : [])
     }
 
@@ -37,6 +38,7 @@ struct PullRequestStanding: Equatable {
         if pr.conflict == true { return "has a merge conflict" }
         if (pr.waiting ?? 0) > 0 { return "waits for your answer" }
         if let unresolved = pr.unresolvedLabel { return "has \(unresolved)" }
+        if let sonar = pr.sonarLabel { return "has \(sonar)" }
         if pr.draft == true { return "is a draft" }
         if OperatorActions.mergeBlockers(pr).isEmpty { return "is ready to merge" }
         if pr.checks == "pending" { return "has checks running" }

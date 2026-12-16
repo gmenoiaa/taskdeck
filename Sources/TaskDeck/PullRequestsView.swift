@@ -134,6 +134,7 @@ struct PullRequestChips: View {
             HStack(spacing: 6) {
                 if let review { chip(review.text, review.color) }
                 if let unresolved = pr.unresolvedLabel { chip(unresolved, .orange) }
+                if let sonar = pr.sonarLabel { chip(sonar, .orange) }
                 if let checks = pr.checks { chip("Checks \(checks)", checks == "failing" ? .red : checks == "passing" ? .green : .secondary) }
                 if pr.conflict == true { chip("Merge conflict", .red) }
             }
