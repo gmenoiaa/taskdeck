@@ -262,7 +262,7 @@ extension AppStore {
     }
 
     /// A button on one of the operator's notices. Each does what the user could do in the app.
-    /// One that opened something marks the notice read; one that found nothing to open does not.
+    /// Opening what a notice is about leaves it waiting: only an answer or its cross takes it off.
     func answerOperatorNotice(_ action: Notifier.OperatorAction, _ notice: Notifier.OperatorButtons, text: String?) {
         switch action {
         case .reply:
@@ -271,20 +271,14 @@ extension AppStore {
         case .openTask:
             guard let id = notice.task, task(id) != nil else { return }
             openTask = id
-            readOperatorNotice(notice.record)
         case .openOperator:
             Task { await openOperator() }
-            readOperatorNotice(notice.record)
         case .openLink:
             guard let link = notice.link else { return }
             openNoticeLink(link, space: notice.space)
-            readOperatorNotice(notice.record)
         case .openSession:
-            // A notice kept from before notices named a session opens the task's own.
-            let named = notice.session.flatMap { worktree in tasks.lazy.flatMap(sessions(of:)).first { $0.worktreeId == worktree } }
-            guard let session = named ?? noticeSession(of: notice.task) else { return }
+            guard let session = noticeSession(named: notice.session, task: notice.task, link: notice.link) else { return }
             Task { await Runners.reveal(session) }
-            readOperatorNotice(notice.record)
         case .stopAnswering:
             guard let id = notice.space, let p = projects.firstIndex(where: { $0.id == id }),
                   projects[p].operatorAnswersSessions == true else { return }
@@ -309,7 +303,7 @@ extension AppStore {
     func sendOperatorNotice(_ kind: Notifier.OperatorNotice, title: String, subtitle: String?, body: String,
                             task: UUID?, space: UUID?, link: URL? = nil, session: String? = nil, choices: [String] = []) {
         // News about a task is mostly about its session: the notice opens it too.
-        let session = session ?? noticeSession(of: task)?.worktreeId
+        let session = session ?? noticeSession(of: task, link: link)?.worktreeId
         let record = OperatorNoticeRecord(kind: kind.rawValue, title: title, subtitle: subtitle, body: body, task: task,
                                           space: space, link: link, session: session, choices: choices.isEmpty ? nil : choices)
         setOperatorState { state in
@@ -319,14 +313,37 @@ extension AppStore {
                       operatorNotice: kind, task: task, space: space, choices: choices, operatorRecord: record.id)
     }
 
-    /// The session of this Mac a notice about a task opens: the one waiting on the user, else
-    /// the one working, else the newest.
-    func noticeSession(of task: UUID?) -> AgentSession? {
+    /// The session a kept notice opens: the one it names, while it exists. A notice from before
+    /// they named one, or whose session got a new id since, opens the task's own.
+    func noticeSession(named worktree: String?, task: UUID?, link: URL?) -> AgentSession? {
+        let named = worktree.flatMap { id in tasks.lazy.flatMap(sessions(of:)).first { $0.worktreeId == id } }
+        return named ?? noticeSession(of: task, link: link)
+    }
+
+    /// The session a notice about a task opens: this Mac's, else one on another Mac that opens
+    /// from here over SSH, which only Claude Code's do.
+    func noticeSession(of task: UUID?, link: URL? = nil) -> AgentSession? {
         guard let task = task.flatMap({ self.task($0) }) else { return nil }
-        let local = sessions(of: task).filter { !$0.isRemote && $0.worktreeId != nil }
-        func kind(_ session: AgentSession) -> SessionStatus.Kind? { status(of: session)?.kind }
-        return local.last { kind($0) == .yourTurn } ?? local.last { kind($0).map { $0 == .working || $0 == .monitoring } == true }
-            ?? local.last
+        let all = sessions(of: task).filter { $0.worktreeId != nil }.map { (session: $0, status: status(of: $0)) }
+        return Self.noticeSession(among: all.filter { !$0.session.isRemote }, link: link)
+            ?? Self.noticeSession(among: all.filter {
+                $0.session.isRemote && $0.session.runnerId == ClaudeCodeRunner.id && $0.status?.kind != .gone
+            }, link: link)
+    }
+
+    /// The session of the pull request in `link`, else those in its repository, else all: among
+    /// them the one waiting on the user, else the one working, else the newest.
+    nonisolated static func noticeSession(among all: [(session: AgentSession, status: SessionStatus?)], link: URL?) -> AgentSession? {
+        var some = all
+        if let link {
+            // https://github.com/<owner>/<repository>/pull/<number>
+            let repository = link.pathComponents.count > 2 ? link.pathComponents[2].lowercased() : nil
+            let own = all.filter { $0.status?.prURL == link }
+            let near = all.filter { $0.session.repoName.lowercased() == repository }
+            some = !own.isEmpty ? own : !near.isEmpty ? near : all
+        }
+        return (some.last { $0.status?.kind == .yourTurn }
+            ?? some.last { $0.status?.kind == .working || $0.status?.kind == .monitoring } ?? some.last)?.session
     }
 
     /// Marks a kept notice answered, or put away with no answer.
@@ -340,14 +357,6 @@ extension AppStore {
             } else {
                 state.notices[i].dismissed = true
             }
-        }
-    }
-
-    /// Marks a kept notice read: it moves to "Earlier notifications", where it can still be answered.
-    func readOperatorNotice(_ id: UUID?) {
-        setOperatorState { state in
-            guard let i = state.notices.firstIndex(where: { $0.id == id }) else { return }
-            state.notices[i].markRead()
         }
     }
 

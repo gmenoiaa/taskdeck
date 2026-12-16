@@ -81,6 +81,6 @@ extension AppStore {
     /// new id when it is answered, so one no longer found is looked for among its task's.
     func session(of notice: SentNotice) -> AgentSession? {
         guard let worktree = notice.session else { return nil }
-        return tasks.lazy.flatMap(sessions(of:)).first { $0.worktreeId == worktree } ?? noticeSession(of: notice.task)
+        return noticeSession(named: worktree, task: notice.task, link: notice.link)
     }
 }

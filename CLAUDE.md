@@ -183,8 +183,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
 - The operator's notices (escalate, ready to merge, answered a session, failed in production)
   carry buttons (`Notifier.OperatorButtons`, `AppStore.answerOperatorNotice`): open the task,
   the pull request, the session or the operator, stop it answering in that space, and Reply to
-  Operator. A notice about a task names the task's session on this Mac (`noticeSession`: the one
-  waiting on the user, else working, else the newest), so it opens that session too. A reply is not typed into the operator's session: it becomes `userSays` news for
+  Operator. A notice about a task names the task's session (`noticeSession`: the one of the
+  notice's pull request or its repository, then the one waiting on the user, else working, else
+  the newest), so it opens that session too: this Mac's, else another Mac's Claude Code session,
+  over SSH. A reply is not typed into the operator's session: it becomes `userSays` news for
   `board wait` (`tellOperator`), so it reaches the operator in any runner, busy or not, and is
   written in the log. A button never merges or does what only the operator's verbs may do.
   `escalate`, `mergeable` and `verified failed` take up to three `--option` answers
@@ -193,9 +195,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   Every operator notice goes through `sendOperatorNotice`, which keeps it in
   `OperatorState.notices` (last 50, this Mac only): the bell's list (`WaitingList.swift`) shows
   them with the same buttons, and the bell's count and the Dock badge include those still waiting
-  on the user (`OperatorNoticeRecord.open`) until answered or read (one of its options opened
-  something, `readOperatorNotice`), here or on the banner, or cleared; those stay under "Earlier
-  notifications", where one with no answer can still be answered. Every row of the bell's list carries the buttons its banner
+  on the user (`OperatorNoticeRecord.open`) until answered, here or on the banner, or cleared with
+  its cross; those stay under "Earlier notifications", where one with no answer can still be
+  answered. Opening a row, or what its buttons or banner point at, never clears it, reminders
+  included: the user wants it listed until they clear it. Every row of the bell's list carries the buttons its banner
   has (reply to a session, ask a pull request's session, snooze a reminder), shown as a banner
   shows them (`RowActions`): one is a button, several go under an Options menu. A new kind of
   waiting item gets its buttons there too.

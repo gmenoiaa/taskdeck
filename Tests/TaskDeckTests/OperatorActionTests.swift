@@ -156,6 +156,26 @@ final class OperatorActionTests: XCTestCase {
         XCTAssertTrue(OperatorHome.runbook.contains("--option"))
     }
 
+    func testANoticeOpensTheSessionOfItsPullRequest() {
+        func session(_ name: String, _ repo: String, _ kind: SessionStatus.Kind,
+                     pr: String? = nil) -> (session: AgentSession, status: SessionStatus?) {
+            (AgentSession(name: name, repoName: repo, agent: "claude"),
+             SessionStatus(kind: kind, prURL: pr.flatMap(URL.init(string:))))
+        }
+        let all = [session("owner", "backend", .prOpen, pr: "https://github.com/acme/backend/pull/7"),
+                   session("backend", "backend", .idle),
+                   session("website", "website", .yourTurn),
+                   session("newest", "docs", .idle)]
+        func picked(_ link: String?) -> String? {
+            AppStore.noticeSession(among: all, link: link.flatMap(URL.init(string:)))?.name
+        }
+        XCTAssertEqual(picked("https://github.com/acme/backend/pull/7"), "owner")
+        XCTAssertEqual(picked("https://github.com/acme/backend/pull/8"), "backend", "the repository's, not the one waiting elsewhere")
+        XCTAssertEqual(picked("https://tracker.example/issues/12"), "website", "a ticket's link names no repository")
+        XCTAssertEqual(picked(nil), "website")
+        XCTAssertNil(AppStore.noticeSession(among: [], link: nil))
+    }
+
     func testAKeptNoticeWaitsUntilAnsweredOrPutAway() throws {
         var notice = OperatorNoticeRecord(kind: "escalate", title: "The operator needs you", body: "Split it?")
         XCTAssertTrue(notice.open)
@@ -169,15 +189,6 @@ final class OperatorActionTests: XCTestCase {
         asking.dismissed = true
         XCTAssertFalse(asking.open)
         XCTAssertEqual(asking.buttons?.record, asking.id)
-
-        // Opening what a notice is about reads it, with no answer made up for it.
-        var read = OperatorNoticeRecord(kind: "escalate", title: "The operator needs you", body: "Split it?")
-        read.markRead()
-        XCTAssertFalse(read.open)
-        XCTAssertNil(read.answer)
-        var asksNothing = merge
-        asksNothing.markRead()
-        XCTAssertNil(asksNothing.dismissed, "it never waited, so it is not shown as unanswered")
 
         // A state file from before notices were kept still loads.
         let old = try BoardCoding.decoder.decode(OperatorState.self, from: Data(#"{"suggestions":[]}"#.utf8))

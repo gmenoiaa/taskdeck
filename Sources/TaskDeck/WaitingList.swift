@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The bell's list: everything waiting for the user and the operator's notices, in one list,
 /// each row with the actions its banner had, under one button as on the banner. The operator's
-/// notices stay after they are answered or read, under "Earlier notifications", with every other
-/// notification this Mac sent, so a missed banner can still be read.
+/// notices stay after they are answered or cleared, under "Earlier notifications", with every other
+/// notification this Mac sent, so a missed banner can still be read. Opening a row never clears it:
+/// that takes its cross, Clear all, or dealing with the thing itself.
 struct WaitingList: View {
     @Environment(AppStore.self) private var store
     let open: (AppStore.WaitingItem) -> Void
@@ -92,13 +93,15 @@ struct WaitingList: View {
 }
 
 /// The layout every row of the bell's list shares: an icon, the text (a click opens the
-/// thing), its actions under it, and a cross to take it off the list.
-private struct BellRow<Text_: View, Actions: View>: View {
+/// thing), its actions under it, and a cross to take it off the list. Only the heading makes
+/// room for the cross: the rest runs to the edge of the list.
+private struct BellRow<Heading: View, Text_: View, Actions: View>: View {
     let icon: String
     let color: Color
     let clearHelp: String?
     let onOpen: () -> Void
     let onClear: () -> Void
+    @ViewBuilder let heading: Heading
     @ViewBuilder let text: Text_
     @ViewBuilder let actions: Actions
 
@@ -107,22 +110,43 @@ private struct BellRow<Text_: View, Actions: View>: View {
             Image(systemName: icon).foregroundStyle(color).frame(width: 18).padding(.top, 1)
             VStack(alignment: .leading, spacing: 5) {
                 Button(action: onOpen) {
-                    text.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        heading.padding(.trailing, clearHelp == nil ? 0 : 24)
+                        text
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 actions
             }
-            if let clearHelp {
-                Button(action: onClear) {
-                    Image(systemName: "xmark").font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 20).contentShape(Rectangle())
+            .overlay(alignment: .topTrailing) {
+                if let clearHelp {
+                    Button(action: onClear) {
+                        Image(systemName: "xmark").font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 18, alignment: .trailing).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(clearHelp)
                 }
-                .buttonStyle(.plain)
-                .help(clearHelp)
             }
         }
         .padding(.vertical, 7)
+    }
+}
+
+/// What a notification said first, and when.
+private struct NoticeHeading: View {
+    let title: String
+    let at: Date
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(at, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                .font(.caption2).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -230,15 +254,16 @@ private struct WaitingRow: View {
     var body: some View {
         BellRow(icon: icon, color: color, clearHelp: "Clear this one. It comes back if it happens again.",
                 onOpen: { open(item) }, onClear: { store.clearWaiting([item.id]) }) {
+            if let name {
+                Text(name).lineLimit(1)
+            } else {
+                Text(item.detail).lineLimit(2)
+            }
+        } text: {
             VStack(alignment: .leading, spacing: 1) {
-                if let task = item.task {
-                    Text("\(task.displayRef) \(task.title)".trimmingCharacters(in: .whitespaces)).lineLimit(1)
-                } else if let title = item.title {
-                    Text(title).lineLimit(1)
+                if name != nil {
+                    Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
-                let alone = item.task == nil && item.title == nil
-                Text(item.detail).font(alone ? .body : .caption)
-                    .foregroundStyle(alone ? .primary : .secondary).lineLimit(2)
                 if let note = item.note {
                     Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                 }
@@ -253,6 +278,11 @@ private struct WaitingRow: View {
                 actions
             }
         }
+    }
+
+    /// The task or ticket it is about; without one, its detail is the heading.
+    private var name: String? {
+        item.task.map { "\($0.displayRef) \($0.title)".trimmingCharacters(in: .whitespaces) } ?? item.title
     }
 
     private var actions: RowActions {
@@ -339,13 +369,9 @@ private struct OperatorNoticeRow: View {
         BellRow(icon: icon, color: notice.open ? .orange : .secondary,
                 clearHelp: notice.open ? "Clear this one without answering. The operator is not told." : nil,
                 onOpen: openIt, onClear: { store.settleOperatorNotice(notice.id, answer: nil) }) {
+            NoticeHeading(title: notice.title, at: notice.at)
+        } text: {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(notice.title).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(notice.at, format: .relative(presentation: .named, unitsStyle: .abbreviated))
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
                 if let subtitle = notice.subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -386,8 +412,10 @@ private struct OperatorNoticeRow: View {
             reply = [RowAction("Reply to Operator…") { replying = true }]
         }
         var opens: [RowAction] = []
-        if notice.session != nil || store.noticeSession(of: notice.task) != nil {
-            opens.append(RowAction("Open Session") { act(.openSession) })
+        if let session = store.noticeSession(named: notice.session, task: notice.task, link: notice.link) {
+            // Another Mac's opens in a terminal here, over SSH, so the row says where it runs.
+            let place = session.isRemote ? " on \(store.hostName(session.host))" : ""
+            opens.append(RowAction("Open Session" + place) { act(.openSession) })
         }
         if notice.task != nil { opens.append(RowAction("Open Task") { act(.openTask) }) }
         if notice.link != nil {
@@ -425,13 +453,9 @@ private struct SentNoticeRow: View {
     var body: some View {
         let opens = self.opens
         BellRow(icon: icon, color: .secondary, clearHelp: nil, onOpen: { opens.first?.run() }, onClear: {}) {
+            NoticeHeading(title: notice.title, at: notice.at)
+        } text: {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(notice.title).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(notice.at, format: .relative(presentation: .named, unitsStyle: .abbreviated))
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
                 if let subtitle = notice.subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
