@@ -128,12 +128,7 @@ extension AppStore {
         }
         refreshingReviewRequests = true
         defer { refreshingReviewRequests = false }
-        // Just launched or woken, this Mac may not have heard yet what another one told meanwhile,
-        // and would tell it again. The first sync takes a few seconds.
-        if syncEnabled {
-            let settling = 30 - Date().timeIntervalSince(max(launchedAt, wokeAt ?? .distantPast))
-            if settling > 0 { try? await Task.sleep(for: .seconds(settling)) }
-        }
+        await waitForFirstSync()
         var answers: [(account: String, found: [ReviewRequest])] = []
         for account in await GitHub.accounts() {
             // One that did not answer keeps its last list; the next round asks it again.
@@ -151,6 +146,14 @@ extension AppStore {
         reviewRequests = list
         save()
         tell(fresh)
+    }
+
+    /// Just launched or woken, this Mac may not have heard yet what another one told meanwhile,
+    /// and would tell it again. The first sync takes a few seconds.
+    func waitForFirstSync() async {
+        guard syncEnabled else { return }
+        let settling = 30 - Date().timeIntervalSince(max(launchedAt, wokeAt ?? .distantPast))
+        if settling > 0 { try? await Task.sleep(for: .seconds(settling)) }
     }
 
     private func tell(_ fresh: [ReviewRequest]) {

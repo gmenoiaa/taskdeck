@@ -419,6 +419,9 @@ struct TaskItem: Identifiable, Codable, Hashable {
     /// Nil while the task simply waits its turn.
     var queueNote: String?
     static let needsRepository = "repository"
+    /// Which of its ticket's comments were already told (`TicketComments.swift`). The store's own:
+    /// an edited copy of the task never changes them.
+    var commentMarks: TicketCommentMarks?
     /// The goal this task belongs to; a task is in one goal at most, so totals never count twice.
     var goalId: UUID?
     /// `Machine.id` of the Mac whose agent queue starts this task, set when it enters the queue.

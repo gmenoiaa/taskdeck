@@ -52,6 +52,8 @@ final class AppStore {
     @ObservationIgnored var answeredRemindedAt: [UUID: Date] = [:]
     /// When each pull request's session was last sent a message without being asked to, by pull
     /// request id: what keeps an agent that cannot fix its checks from being asked for ever.
+    /// Banners waiting for the operator to tell the same news better (`OperatorHold`).
+    @ObservationIgnored var heldNotices: [OperatorHold.Held] = []
     @ObservationIgnored var autoAsked: [String: [Date]] = [:]
     /// When the operator last answered each session, by `AgentSession.id`, which stays the same
     /// when a Claude Code session carries on under a new worktree id.
@@ -103,6 +105,8 @@ final class AppStore {
     /// A task the main window should show: set by a click on its reminder, and cleared by the
     /// window once it shows the task. Not saved.
     var openTask: UUID?
+    /// The tab `openTask` opens on when not the ticket's; cleared with it.
+    var openTaskTab: IssueDetailView.Tab?
     /// A task to find among the board's cards, rather than open: set by the Inbox, and cleared by
     /// the main window once it shows it. Not saved.
     var showOnBoard: UUID?
@@ -363,6 +367,7 @@ final class AppStore {
             Task { await Runners.reveal(session) }
         }
         Notifier.onAsk = { [weak self] ask, pr, task in self?.ask(ask, pullRequest: pr, task: task) }
+        Notifier.onAskTicket = { [weak self] task in self?.askAboutComment(task: task) }
         Notifier.onReply = { [weak self] text, session in self?.reply(text, toSession: session) }
         Notifier.onStopTimer = { [weak self] id in self?.stopTimer(id) }
         Notifier.onMoveToDone = { [weak self] id in self?.moveToDone(id) }
@@ -456,6 +461,7 @@ final class AppStore {
                         self.cutAway(at: since, resumeAt: nil)
                         self.awaySince = nil
                     }
+                    self?.flushHeldNotices()
                     self?.stopAll()
                     self?.save()
                     self?.boardServer?.stop()
@@ -763,6 +769,8 @@ final class AppStore {
             let moved = tasks[i].status != task.status
             // The move log is the store's: an edited copy may hold an older one.
             task.moves = tasks[i].moves
+            // So are the comment marks: an older one would tell the same comments again.
+            task.commentMarks = tasks[i].commentMarks
             if moved {
                 task.order = nextOrder
                 task.queueNote = nil
@@ -1826,15 +1834,19 @@ final class AppStore {
     func refreshRemoteStatuses() async {
         guard !refreshingStatuses else { return }
         refreshingStatuses = true
-        defer { refreshingStatuses = false }
+        var read: [(task: TaskItem, detail: TicketDetail)] = []
         let targets = tasks.filter { !$0.archived && TicketFetcher.canFetch(project: project($0.projectId), task: $0) }
         for task in targets {
             guard let project = project(task.projectId) else { continue }
             // A ticket that fails (no credentials, offline, deleted) just keeps its last known status.
             if let detail = try? await TicketFetcher.fetch(project: project, ref: task.ref, url: task.url) {
                 received(detail, for: task.id)
+                read.append((task, detail))
             }
         }
+        // Before looking for comments, which may wait for a sync: the tickets are up to date now.
+        refreshingStatuses = false
+        await noticeTicketComments(read)
     }
 
     /// A ticket read from its tracker: its status goes on the card, and the whole ticket into the

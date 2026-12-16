@@ -214,8 +214,8 @@ private struct ReplyField: View {
     }
 }
 
-/// Something waiting for the user: a session's turn, a pull request, a reminder, a task the
-/// queue could not start, a ticket assigned to them, a review asked of them.
+/// Something waiting for the user: a session's turn, a pull request, a ticket's comment, a
+/// reminder, a task the queue could not start, a ticket assigned to them, a review asked of them.
 struct WaitingRow: View {
     @Environment(AppStore.self) private var store
     let item: AppStore.WaitingItem
@@ -269,6 +269,13 @@ struct WaitingRow: View {
                 }
             }
             return RowActions([asking, [RowAction("Open Pull Request") { open(item) }]])
+        case .ticketComment:
+            guard let task = item.task else { return RowActions([]) }
+            let ask = store.sessionForTicket(task) == nil ? []
+                : [RowAction(TicketCommentAsk.button) { store.askAboutComment(task: task.id) }]
+            var opens = [RowAction("Open Comments") { open(item) }]
+            if let link = item.link { opens.append(RowAction("Open Ticket") { store.openNoticeLink(link, space: item.space) }) }
+            return RowActions([ask, opens])
         case .reminder:
             return RowActions([[RowAction("In an Hour") { snooze(.hour) }, RowAction("Tomorrow") { snooze(.tomorrow) }],
                                [RowAction("Open Task") { open(item) }]])
@@ -293,7 +300,7 @@ struct WaitingRow: View {
     }
 
     private var pullRequest: TaskPullRequest? {
-        item.task?.pullRequestList.first { "pr-\($0.id)" == item.id }
+        item.task?.pullRequestList.first { AppStore.pullRequestPrefix + $0.id == item.id }
     }
 
     /// What its session can be asked, when there is a session on this Mac to ask.
@@ -312,6 +319,7 @@ struct WaitingRow: View {
         switch item.kind {
         case .yourTurn: return "bubble.left.fill"
         case .pullRequest: return "arrow.triangle.pull"
+        case .ticketComment: return "text.bubble"
         case .repository: return "questionmark.folder"
         case .notStarted: return "exclamationmark.triangle.fill"
         case .assigned: return "tray.and.arrow.down"
@@ -322,7 +330,7 @@ struct WaitingRow: View {
 
     private var color: Color {
         switch item.kind {
-        case .yourTurn, .repository, .reminder, .pullRequest, .reviewRequest: return .orange
+        case .yourTurn, .repository, .reminder, .pullRequest, .ticketComment, .reviewRequest: return .orange
         case .notStarted: return .red
         case .assigned: return .secondary
         }
@@ -450,7 +458,8 @@ struct SentNoticeRow: View {
         }
         if let link = notice.link {
             let space = notice.task.flatMap { store.task($0) }?.projectId
-            all.append(RowAction("Open Pull Request") { store.openNoticeLink(link, space: space) })
+            let what = notice.kind == Notice.Kind.comments.rawValue ? "Open Ticket" : "Open Pull Request"
+            all.append(RowAction(what) { store.openNoticeLink(link, space: space) })
         }
         if let id = notice.task, store.task(id) != nil {
             all.append(RowAction("Open Task") { store.openTask = id })
@@ -462,6 +471,7 @@ struct SentNoticeRow: View {
         switch Notice.Kind(rawValue: notice.kind) {
         case .sessions: return "bubble.left"
         case .pullRequests: return "arrow.triangle.pull"
+        case .comments: return "text.bubble"
         case .assigned: return "tray.and.arrow.down"
         case .reminders: return "bell"
         case .standup: return "person.3"

@@ -62,7 +62,7 @@ struct BoardRequest: Codable, Equatable {
     var repo: String?
     /// `ask`, `pr`, `mergeable`: the pull request's number, when the task has several.
     var pr: Int?
-    /// `ask`: what to ask (`PullRequestAsk`).
+    /// `ask`: what to ask (`PullRequestAsk`, or `TicketCommentAsk.name`).
     var kind: String?
     /// `reply`: which of the task's sessions, by name, when more than one waits.
     var session: String?
@@ -430,8 +430,14 @@ extension AppStore {
             }
 
         case .ask:
+            if request.kind == TicketCommentAsk.name {
+                switch find(request.task) {
+                case .failure(let failure): return failure.reply
+                case .success(let task): return await operatorAskAboutComment(task)
+                }
+            }
             guard let kind = request.kind.flatMap(PullRequestAsk.init(rawValue:)) else {
-                return .failure("Ask checks, conflict, feedback or approved.")
+                return .failure("Ask checks, conflict, feedback, approved or comment.")
             }
             switch find(request.task) {
             case .failure(let failure): return failure.reply

@@ -161,6 +161,9 @@ struct OperatorNoticeRecord: Codable, Identifiable, Equatable {
     var answeredAt: Date?
     /// Put away without an answer, with its cross or Clear all.
     var dismissed: Bool?
+    /// The bell's rows (`WaitingItem.id`) this notice stands for (`OperatorHold`): not listed
+    /// beside it while it waits.
+    var covers: [String]?
 
     /// How many are kept.
     static let kept = 50

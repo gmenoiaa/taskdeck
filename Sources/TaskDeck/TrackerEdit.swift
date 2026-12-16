@@ -96,6 +96,35 @@ extension TicketFetcher {
         }
     }
 
+    // MARK: Who the user is
+
+    /// The user's ids in the space's tracker, lowercased, as `TicketDetail.Comment.authorId` has
+    /// them. `url` is any ticket of the space, for one set up with no address. Throws when the
+    /// tracker does not say.
+    static func myIds(project: Project, url: String) async throws -> Set<String> {
+        switch project.kind {
+        case .redmine:
+            guard let client = RedmineClient(project: project) else { throw missingCredentials }
+            return [String(try await client.currentUserId())]
+        case .jira:
+            let jira = try jiraAccess(project: project, ref: "", url: url)
+            let me = try await HTTP.getJSON("\(jira.base)/rest/api/2/myself", headers: jira.headers) as? [String: Any]
+            guard let id = me.flatMap(jiraPerson)?.id else { throw RedmineError(message: "Jira did not say whose token this is.") }
+            return [id.lowercased()]
+        case .github:
+            // The token's owner, and every account gh is signed in to: agents comment with those.
+            var ids = await GitHub.logins()
+            if let token = Keychain.get(account: project.keychainAccount), !token.isEmpty, let p = githubParts(url) {
+                let me = try? await HTTP.getJSON("\(p.api)/user", headers: githubAuthHeaders(token: token)) as? [String: Any]
+                if let login = me?["login"] as? String { ids.insert(login.lowercased()) }
+            }
+            guard !ids.isEmpty else { throw RedmineError(message: "GitHub did not say whose token this is.") }
+            return ids
+        case .other:
+            return []
+        }
+    }
+
     // MARK: Comments
 
     /// The text an edit of a comment starts from, as the tracker holds it. Jira Cloud is asked

@@ -170,7 +170,7 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
 - At `OperatorLevel.work` the operator also acts (`OperatorActions.swift`): `board queue` moves a
   task it judged ready (verdict not stale) into the agents' column, within a daily budget per Mac
   (`OperatorActions.queueBudgetKey`); `board ask` sends a pull request's session the fixed
-  `PullRequestAsk` message, never words of its own, with the `autoAskHeld` holds and the same
+  `PullRequestAsk` message (or `TicketCommentAsk`'s, for `ask <task> comment`), never words of its own, with the `autoAskHeld` holds and the same
   `autoAsked` count as the automatic asks. At any level, `board pr` reads a pull request through
   `gh` (`GitHub.pullRequestForOperator`, read only), `board mergeable` marks one ready to merge
   only when `OperatorActions.mergeBlockers` is empty, and `board escalate` sends a notice of kind
@@ -202,6 +202,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   has (reply to a session, ask a pull request's session, snooze a reminder), shown as a banner
   shows them (`RowActions`): one is a button, several go under an Options menu. A new kind of
   waiting item gets its buttons there too.
+- One notification per topic (`OperatorHold.swift`): while this Mac's operator is awake and sees the
+  task, the app's banners about a stopped session, a pull request or a ticket comment wait 20
+  seconds (`sendUnlessOperatorDoes`), and are dropped when the operator escalates (or, for their
+  own news, says ready to merge or answered the session). Its notice keeps the bell's rows it
+  stands for (`OperatorNoticeRecord.covers`), left out of `waitingItems` while it is open; news on
+  a row lists it again. A permission or a list of choices is never held, and `escalate` on it is
+  refused: only the user answers those, and the app has said so. Send any new news the operator
+  also hears of through `sendUnlessOperatorDoes`, with its bell row. It works on one Mac only:
+  what the lead tells is not held for an operator on another.
 - After a merge (`OperatorProduction.swift`), a space with `Project.deployRule` has its merged pull
   requests followed to production on the Mac running the operator (`OperatorState.deploys`, never
   synced): at merge, once every one of the repository's `Repository.deploySigns` succeeded on a
@@ -220,8 +229,9 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `Repository.verifyNotes`, with no verifier when both are empty. It is read-only unless
   `verifierRunsCommands` at `OperatorLevel.work`.
   `board verified` records the verdict on every merge that verifier checked, and `failed` sends an `operator` notice. The
-  tickets of followed merges are read again every half hour, so new comments come as
-  `ticketComment`.
+  tickets of followed merges are read again every half hour. A new comment on any shared task's
+  ticket, merged or not, is `ticketComment` news, worked out from `TaskItem.commentMarks`: it says
+  who wrote, never what.
 - Claude drafts a repository's production settings (`RepositorySetup.swift`, Repositories window):
   `GitHub.facts` reads its workflows, runs, deployments, readme and deploy documents through `gh`
   (never a file `isPrivate` names, and lines that look like secrets are left out), one
@@ -354,6 +364,19 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   the user wrote their own (`NotificationSettings.askMessages`, with `{number}` and `{url}`), for
   the button as well; it is still never GitHub's words. Any new pull request news a session
   could act on goes through `tellPullRequest`, not `Notifier.send`.
+- New comments on a task's ticket (`TicketComments.swift`) are looked for in the tickets the lead
+  Mac reads every 15 minutes (`refreshRemoteStatuses`, then `noticeTicketComments`). What was told
+  is in `TaskItem.commentMarks`: `seenAt` moves on with every look, `news` is the last told,
+  `readAt` how far the user dealt with it (cleared, answered from the details, handed to the
+  session), each only ever later when merged. The first look at a ticket only takes note, and so
+  does a task pointed at another ticket. The user's own comments (`TicketFetcher.myIds`) and those
+  by apps are left out, and a reply of the user's hides nothing: an agent posts with the same
+  account. Comments on one of the task's own pull requests come as pull request news instead.
+  Opening the Comments tab takes nothing already told off the bell. The message to a session
+  (`TicketCommentAsk`) is fixed text with the ticket's address, never the comment's words, by the
+  banner's button or by itself (`autoAskComments`, off by default, with the `autoAskHeld` holds
+  counted per task); it goes to one session, `sessionForTicket`. The session needs its own access
+  to the tracker. With the notification off, the session and the operator still hear of comments.
 - A stopped session's banner has a Reply field that goes the same way (`AppStore.reply`), only
   while `SessionStatus.takesReply` and no `ask`: at a permission prompt or a list of choices typed
   text would pick an option. The session is read again before sending, since a banner can be hours
@@ -446,7 +469,7 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   chosen `backgroundHost`, else the lowest id; a Mac not heard from in 10 minutes does not count.
   Gate any new shared notice on `isLead`; notices about this Mac's own timers or sessions stay local.
   What was said stays said across merges (`TaskItem.keepingSaidMarks`: reminder `firedAt`, pull
-  request `announced` and `feedbackSeenAt`; `SaidNotices`, the "said" record: standup and
+  request `announced` and `feedbackSeenAt`, and `commentMarks`; `SaidNotices`, the "said" record: standup and
   unlogged-time dates, kept at the later of the two), so mark a new kind of sent notice there too.
   The assigned tickets already told about are the "assigned" record, moved on only by the lead
   after the first look, so the Mac that takes over tells exactly what the old lead had not.

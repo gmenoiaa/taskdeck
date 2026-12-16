@@ -319,6 +319,7 @@ struct IssueDetailView: View {
             }
             await load()
         }
+        .onChange(of: tab) { noteCommentsSeen() }
         .sheet(isPresented: $showLog, onDismiss: { Task { await load() } }) {
             LogTimeView(taskId: taskId).environment(store)
         }
@@ -594,6 +595,8 @@ struct IssueDetailView: View {
             try await TicketFetcher.postComment(project: project, ref: task.ref, url: task.url, text: text)
             newComment = ""
             posting = false
+            // Answered here: the comments told about are dealt with.
+            store.settleComments([taskId])
             await load()
         } catch {
             posting = false
@@ -1121,6 +1124,10 @@ struct IssueDetailView: View {
         }
     }
 
+    private func noteCommentsSeen() {
+        if tab == .comments { store.sawComments(task: taskId, newest: comments.compactMap(\.at).max()) }
+    }
+
     private func load(keepingChangeError: Bool = false) async {
         guard let task, let project, TicketFetcher.canFetch(project: project, task: task) else {
             loading = false
@@ -1160,6 +1167,7 @@ struct IssueDetailView: View {
             case nil: break
             }
             store.setRemote(taskId, from: fetched)
+            noteCommentsSeen()
             if task.title.isEmpty, var updated = store.task(taskId) {
                 updated.title = fetched.subject
                 store.upsert(updated)

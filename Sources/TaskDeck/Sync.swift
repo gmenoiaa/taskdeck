@@ -28,7 +28,9 @@ enum SyncSchema {
     //    their two settings (`NotificationSettings.reviewRequests`, `reviewRequestsTeams`).
     // 13: a repository says which branch its deploy workflows run on, and which GitHub environments
     //    mean production (`Repository.deployBranch`, `deployEnvironments`).
-    static let current = 13
+    // 14: the comments already told about are marked on each task (`TaskItem.commentMarks`), with
+    //    their two settings (`NotificationSettings.comments`, `autoAskComments`).
+    static let current = 14
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

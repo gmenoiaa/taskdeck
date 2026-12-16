@@ -25,6 +25,7 @@ enum BoardCommand {
       queue <task> [--repo <name>]        Queue a task judged ready for the agents
       ask <task> checks|conflict|feedback|approved [--pr <n>]
                                           Send the pull request's session its fixed message
+      ask <task> comment                  Ask the task's session to read the new comment on its ticket
       reply <task> [--session <name>] <answer>
                                           Answer a session that finished its turn and waits for text
       pr <task> [--pr <n>]                Read a pull request: checks, reviews, comments
@@ -194,11 +195,14 @@ enum BoardCommand {
             request.repo = options["repo"]
         case .ask:
             guard rest.count == 2, options.keys.allSatisfy({ $0 == "pr" }) else {
-                return .failure(Problem("“ask” takes a task and checks, conflict, feedback or approved, and --pr if it has several."))
+                return .failure(Problem("“ask” takes a task and checks, conflict, feedback, approved or comment, and --pr if it has several."))
             }
             let kind = rest[1].lowercased()
-            guard [PullRequestAsk.checks, .conflict, .feedback, .approved].map(\.rawValue).contains(kind) else {
-                return .failure(Problem("Ask checks, conflict, feedback or approved, not “\(rest[1])”."))
+            guard ([PullRequestAsk.checks, .conflict, .feedback, .approved].map(\.rawValue) + [TicketCommentAsk.name]).contains(kind) else {
+                return .failure(Problem("Ask checks, conflict, feedback, approved or comment, not “\(rest[1])”."))
+            }
+            guard kind != TicketCommentAsk.name || options.isEmpty else {
+                return .failure(Problem("“ask <task> comment” is about the ticket, so it takes no --pr."))
             }
             request.task = rest[0]
             request.kind = kind
