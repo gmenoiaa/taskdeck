@@ -279,6 +279,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `waiting` is the other reviews and comments since the last push or reply, without bots. Ask
   `hasFeedbackToAnswer` whether either is left, never `waiting` alone. A bot's thread is shown and
   blocks "ready to merge", and the operator hears of it, but it sends no banner.
+- `TaskPullRequest.sonarIssues` is the count of open issues in SonarQube's last comment
+  (`GitHub.sonarIssues`), flagged like an unresolved thread even under a passed quality gate. It is
+  read from the comment because its check is gone after a push until the next analysis.
+  `hasOpenRemarks` is either of the two, or `waiting`.
 - The Inbox window (`InboxWindow.swift`) has a tab for each of the toolbar's three lists:
   notifications (`NotificationsInbox.swift`, ⇧⌘N), pull requests (`PullRequestsInbox.swift`, ⇧⌘P)
   and assigned tickets (`AssignedInbox.swift`, ⌘I). Open it with `store.showInbox` and then

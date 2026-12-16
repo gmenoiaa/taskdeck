@@ -131,6 +131,7 @@ extension TaskPullRequest {
         // Those in a thread are counted by the thread, or each would be listed twice.
         waiting = report.feedback.waiting.filter { !$0.inThread }.count
         unresolved = report.feedback.unresolved
+        sonarIssues = report.feedback.sonarIssues
         checks = report.checks
         conflict = report.conflict
         headSha = report.headSha

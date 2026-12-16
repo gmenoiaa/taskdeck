@@ -32,7 +32,8 @@ enum SyncSchema {
     //    their two settings (`NotificationSettings.comments`, `autoAskComments`).
     // 15: a pull request's unresolved review threads are counted apart (`TaskPullRequest.unresolved`)
     //    and no longer in `waiting`.
-    static let current = 15
+    // 16: a pull request's open SonarQube issues (`TaskPullRequest.sonarIssues`).
+    static let current = 16
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user
