@@ -432,7 +432,7 @@ private struct NotificationSettingsTab: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text("A comment on the ticket goes to one session of the task: the one waiting for you, else the one working, else the newest. The message never has the comment's words, so the agent needs its own access to the tracker to read it. Anyone who can comment on the ticket can then steer what the agent reads: leave this off for public trackers.")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("Each message can be written in your own words; the button sends the same text. {number} and {url} stand for the pull request's number and address, {ref} and {url} for the ticket's in the message about a comment, and the address is added at the end of a text that names neither. Left empty, the message shown in grey is sent.")
+                Text("Each message can be written in your own words; the button sends the same text. {number} and {url} stand for the pull request's number and address, {ref} and {url} for the ticket's in the message about a comment, and the address is added at the end of a text that names neither. Left empty, the message shown in grey is sent. The message about changes and comments also asks for the open SonarQube issues, when the pull request has any.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Time") {

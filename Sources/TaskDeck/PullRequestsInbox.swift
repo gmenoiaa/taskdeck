@@ -69,6 +69,7 @@ struct PullRequestRow: View {
     @Environment(\.wideRows) private var wide
     let entry: PullRequestEntry
     let openTask: (UUID) -> Void
+    @State private var writing = false
 
     private var pr: TaskPullRequest { entry.pr }
     private var space: Project? { store.project(entry.spaces.first) }
@@ -98,18 +99,24 @@ struct PullRequestRow: View {
             }
             .help(entry.tasks.first.map { store.label($0) } ?? "On no task")
         } actions: {
-            RowActions([asks, [RowAction("Open Pull Request", run: open)] + entry.tasks.map { task in
-                RowAction(entry.tasks.count == 1 ? "Open Task" : "Open Task \(store.label(task))") { openTask(task.id) }
-            }])
+            if writing, let task = asked {
+                SessionMessageField(pr: pr, task: task) { writing = false }
+            } else {
+                RowActions([asks, [RowAction("Open Pull Request", run: open)] + entry.tasks.map { task in
+                    RowAction(entry.tasks.count == 1 ? "Open Task" : "Open Task \(store.label(task))") { openTask(task.id) }
+                }])
+            }
         }
     }
 
-    /// What its session can be asked, when there is a session on this Mac to ask.
+    /// The task with a session on this Mac to ask about it.
+    private var asked: TaskItem? { entry.tasks.first { store.sessionToAsk(about: pr, task: $0) != nil } }
+
     private var asks: [RowAction] {
-        guard let task = entry.tasks.first(where: { store.sessionToAsk(about: pr, task: $0) != nil }) else { return [] }
+        guard pr.isOpen, let task = asked else { return [] }
         return PullRequestAsk.fitting(pr).map { ask in
             RowAction(ask.button) { store.ask(ask, pullRequest: pr.id, task: task.id) }
-        }
+        } + [RowAction(SessionMessageField.button) { writing = true }]
     }
 
     private func open() {

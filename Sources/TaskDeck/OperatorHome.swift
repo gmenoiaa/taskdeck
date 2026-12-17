@@ -6,7 +6,7 @@ import Foundation
 /// no remote. The app writes it again before each start, so a new build brings its runbook.
 enum OperatorHome {
     /// Raised when the runbook changes, so the folder gets a new commit.
-    static let version = 12
+    static let version = 13
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator", isDirectory: true) }
 
@@ -135,7 +135,8 @@ enum OperatorHome {
       on it. A few a day at most; the answer says when the budget is spent.
     - `bin/taskdeck ask <task> checks|conflict|feedback|approved [--pr <n>]` — `work` spaces
       only: sends the pull request's session a fixed message (fix the checks, resolve the
-      conflict, read the new reviews, check what is left before merge). You cannot add words.
+      conflict, read the new reviews and fix the open SonarQube issues, check what is left
+      before merge). You cannot add words.
       Refused when GitHub does not show that problem, when the session waits on the user, or
       after three messages in two hours for that pull request.
     - `bin/taskdeck ask <task> comment` — `work` spaces only: asks one of the task's sessions to
@@ -211,8 +212,8 @@ enum OperatorHome {
        - `checksFailed`: `pr` to see which checks failed, then `ask <task> checks`. If the ask
          is refused because the session was asked enough, or the same check keeps failing,
          `escalate`;
-       - `feedback`: `pr` and read the reviews and threads. Something to fix: `ask <task>
-         feedback`. A question for the user, a design choice or a disagreement: `escalate`;
+       - `feedback`: `pr` and read the reviews and threads. Something to fix, or an open
+         SonarQube issue: `ask <task> feedback`. A question for the user, a design choice or a disagreement: `escalate`;
        - `conflict`: `ask <task> conflict`;
        - `approved`: `pr`; when everything is green and nothing waits, `mergeable`;
        - `sessionAsks`: the session is stopped on a permission or a list of choices, which only

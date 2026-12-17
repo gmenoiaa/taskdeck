@@ -196,7 +196,7 @@ extension AppStore {
         if let held = Self.autoAskHeld(status: status(of: session), earlier: autoAsked[pr.id] ?? [], now: now) {
             return .failure(held + " Escalate if it needs the user.")
         }
-        let text = kind.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[kind.rawValue])
+        let text = kind.message(for: pr, custom: notify.askMessages[kind.rawValue])
         do {
             try await deliver(text, to: session, runner: runner)
         } catch {

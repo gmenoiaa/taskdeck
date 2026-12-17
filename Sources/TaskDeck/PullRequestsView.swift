@@ -7,6 +7,8 @@ struct PullRequestsList: View {
     let taskId: UUID
     @State private var link = ""
     @State private var refreshing = false
+    /// The pull request whose session is being written to.
+    @State private var writing: String?
 
     private var task: TaskItem? { store.task(taskId) }
     private var space: Project? { store.project(task?.projectId) }
@@ -51,7 +53,7 @@ struct PullRequestsList: View {
                 Text(pr.title ?? "\(pr.slug)#\(pr.number)").font(.callout.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 8)
                 Group {
-                    if let task { AskSessionMenu(pr: pr, task: task) }
+                    if let task { AskSessionMenu(pr: pr, task: task) { writing = pr.id } }
                     if let page = pr.url {
                         Button("Open") { Browser.open(page, space: space) }
                             .help("Open the pull request in the browser")
@@ -66,6 +68,9 @@ struct PullRequestsList: View {
             }
             Text(PullRequestFacts.line(pr, session: session(of: pr))).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             PullRequestChips(pr: pr)
+            if writing == pr.id, let task {
+                SessionMessageField(pr: pr, task: task) { writing = nil }.padding(.top, 4)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -159,22 +164,74 @@ struct PullRequestChips: View {
     }
 }
 
-/// What the pull request's session can be asked to do about it; nothing when no session can be.
+/// What the pull request's session can be asked to do about it, and the way to write to it in
+/// one's own words (`SessionMessageField`, shown by the caller on `onWrite`); nothing when no
+/// session can be asked, or the pull request ended.
 struct AskSessionMenu: View {
     @Environment(AppStore.self) private var store
     let pr: TaskPullRequest
     let task: TaskItem
+    let onWrite: () -> Void
 
     var body: some View {
-        let asks = PullRequestAsk.fitting(pr)
-        if !asks.isEmpty, store.sessionToAsk(about: pr, task: task) != nil {
+        if pr.isOpen, store.sessionToAsk(about: pr, task: task) != nil {
+            let asks = PullRequestAsk.fitting(pr)
             Menu("Ask Session") {
                 ForEach(asks, id: \.self) { ask in
                     Button(ask.button) { store.ask(ask, pullRequest: pr.id, task: task.id) }
                 }
+                if !asks.isEmpty { Divider() }
+                Button(SessionMessageField.button, action: onWrite)
             }
             .fixedSize()
+            .tint(nil)
             .help("Sends the pull request's session a message about it, as if typed there.")
+        }
+    }
+}
+
+/// A field for a message of one's own to a pull request's session. What is typed stays the
+/// session's draft until it is sent or cancelled.
+struct SessionMessageField: View {
+    static let button = "Write to Session…"
+
+    @Environment(AppStore.self) private var store
+    @Environment(\.wideRows) private var wide
+    let pr: TaskPullRequest
+    let task: TaskItem
+    let close: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if let session = store.sessionToAsk(about: pr, task: task) {
+            let draft = store.sessionDrafts[session.id] ?? ""
+            let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let send = {
+                guard !empty else { return }
+                store.write(draft, to: session, task: task)
+                close()
+            }
+            VStack(alignment: .trailing, spacing: 6) {
+                TextField("Your message to \(session.name)", text: Binding(
+                    get: { store.sessionDrafts[session.id] ?? "" },
+                    set: { store.sessionDrafts[session.id] = $0 }), axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(2...6)
+                    .focused($focused)
+                    .onSubmit(send)
+                HStack(spacing: 6) {
+                    Button("Cancel") {
+                        store.sessionDrafts[session.id] = nil
+                        close()
+                    }
+                    .tint(nil)
+                    Button("Send", action: send).disabled(empty)
+                }
+                .controlSize(.small)
+            }
+            .frame(width: wide ? 360 : nil)
+            .onAppear { focused = true }
+        } else {
+            Text("Its session can no longer be sent a message from here.").font(.caption).foregroundStyle(.secondary)
         }
     }
 }

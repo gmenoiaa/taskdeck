@@ -287,7 +287,13 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   blocks "ready to merge", and the operator hears of it, but it sends no banner.
 - `TaskPullRequest.sonarIssues` is the count of open issues in SonarQube's last comment
   (`GitHub.sonarIssues`), flagged like an unresolved thread even under a passed quality gate. It is
-  read from the comment because its check is gone after a push until the next analysis.
+  read from the comment because its check is gone after a push until the next analysis. The
+  `feedback` ask names them (`PullRequestAsk.message(for:)`), after the user's own text too, and
+  speaks of them alone when no review is left: send an ask with that, never `message(slug:…)`.
+- "Write to Session…", beside the asks wherever an open pull request offers them, sends the user's
+  own words as they are (`SessionMessageField`, `AppStore.write`), also to a session at work where
+  its runner takes one, never at a permission or a list of choices (`waitsOnChoice`). What is typed
+  and not sent, or could not be, stays in `sessionDrafts`, in memory.
   `hasOpenRemarks` is either of the two, or `waiting`.
 - The Inbox window (`InboxWindow.swift`) has a tab for each of the toolbar's three lists:
   notifications (`NotificationsInbox.swift`, ⇧⌘N), pull requests (`PullRequestsInbox.swift`, ⇧⌘P)
