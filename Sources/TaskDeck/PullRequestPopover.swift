@@ -103,25 +103,21 @@ struct PullRequestPopover: View {
     let id: String
     @State private var report: GitHub.PullRequestReport?
     @State private var asking = true
+    @State private var writing = false
 
     var body: some View {
         // Read from the store, not handed in: the answer changes it while the popover is open.
         if let task = store.task(taskId), let pr = task.pullRequestList.first(where: { $0.id == id }) {
             PullRequestSummary(pr: pr, report: report, asking: asking) {
-                if let page = pr.url {
-                    Button("Open Pull Request") { Browser.open(page, space: store.project(task.projectId)) }
-                        .keyboardShortcut(.defaultAction)
-                }
-                let asks = PullRequestAsk.fitting(pr)
-                if !asks.isEmpty, store.sessionToAsk(about: pr, task: task) != nil {
-                    Menu("Ask Session") {
-                        ForEach(asks, id: \.self) { ask in
-                            Button(ask.button) { store.ask(ask, pullRequest: pr.id, task: task.id) }
-                        }
+                // In the buttons' place, so Return sends the message and does not open the page.
+                if writing {
+                    SessionMessageField(pr: pr, task: task) { writing = false }
+                } else {
+                    if let page = pr.url {
+                        Button("Open Pull Request") { Browser.open(page, space: store.project(task.projectId)) }
+                            .keyboardShortcut(.defaultAction)
                     }
-                    .fixedSize()
-                    .tint(nil)
-                    .help("Sends the pull request's session a message about it, as if typed there.")
+                    AskSessionMenu(pr: pr, task: task) { writing = true }
                 }
             }
             .task {

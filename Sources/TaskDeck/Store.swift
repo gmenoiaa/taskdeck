@@ -55,6 +55,9 @@ final class AppStore {
     /// Banners waiting for the operator to tell the same news better (`OperatorHold`).
     @ObservationIgnored var heldNotices: [OperatorHold.Held] = []
     @ObservationIgnored var autoAsked: [String: [Date]] = [:]
+    /// What was typed for a session and not sent, by `AgentSession.id`: a popover closes at any
+    /// click beside it. In memory only.
+    var sessionDrafts: [UUID: String] = [:]
     /// When the operator last answered each session, by `AgentSession.id`, which stays the same
     /// when a Claude Code session carries on under a new worktree id.
     @ObservationIgnored var operatorReplied: [UUID: [Date]] = [:]

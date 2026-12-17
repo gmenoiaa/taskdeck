@@ -222,6 +222,8 @@ struct WaitingRow: View {
     let item: AppStore.WaitingItem
     var close: () -> Void = {}
     @State private var replying = false
+    /// Writing to a pull request's session, at work or not; `replying` answers one that stopped.
+    @State private var writing = false
     @State private var text = ""
 
     var body: some View {
@@ -247,6 +249,8 @@ struct WaitingRow: View {
                 ReplyField(placeholder: "Your answer to \(item.session?.name ?? "the session")", text: $text,
                            send: { store.reply($0, toSession: worktree); replying = false; text = "" },
                            cancel: { replying = false })
+            } else if writing, let task = item.task, let pr = pullRequest {
+                SessionMessageField(pr: pr, task: task) { writing = false }
             } else {
                 actions
             }
@@ -269,8 +273,9 @@ struct WaitingRow: View {
                     if let task = item.task, let pr = pullRequest { store.ask(ask, pullRequest: pr.id, task: task.id) }
                 }
             }
+            let write = canWrite ? [RowAction(SessionMessageField.button) { writing = true }] : []
             let session = item.session == nil ? [] : [RowAction("Open Session") { open(.session) }]
-            return RowActions([asking, session + [RowAction("Open Pull Request") { open(.link) }]])
+            return RowActions([asking + write, session + [RowAction("Open Pull Request") { open(.link) }]])
         case .ticketComment:
             guard let task = item.task else { return RowActions([]) }
             let ask = store.sessionForTicket(task) == nil ? []
@@ -313,6 +318,11 @@ struct WaitingRow: View {
     private var asks: [PullRequestAsk] {
         guard let task = item.task, let pr = pullRequest, store.sessionToAsk(about: pr, task: task) != nil else { return [] }
         return PullRequestAsk.fitting(pr)
+    }
+
+    private var canWrite: Bool {
+        guard let task = item.task, let pr = pullRequest, pr.isOpen else { return false }
+        return store.sessionToAsk(about: pr, task: task) != nil
     }
 
     private func snooze(_ snooze: Notifier.Snooze) {

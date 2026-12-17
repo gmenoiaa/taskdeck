@@ -45,6 +45,20 @@ enum PullRequestAsk: String, CaseIterable {
         return text.replacingOccurrences(of: "{number}", with: String(number)).replacingOccurrences(of: "{url}", with: page)
     }
 
+    /// The message about `pr` as GitHub last described it. The reviews' one also names the open
+    /// SonarQube issues, after the user's own text too: they are in no review, so a session told
+    /// to read those would stop at "nothing new". With only those issues left, it speaks of them alone,
+    /// unless `news`: a review just came in, even if nothing waits for an answer any more.
+    func message(for pr: TaskPullRequest, news: Bool = false, custom: String? = nil) -> String {
+        let text = message(slug: pr.slug, number: pr.number, custom: custom)
+        guard self == .feedback, let sonar = pr.sonarLabel else { return text }
+        let rest = "has \(sonar), linked from SonarQube's last comment there. Fix what is right and push, and say why for anything you leave."
+        guard news || pr.changesRequested == true || pr.hasFeedbackToAnswer else {
+            return "Pull request #\(pr.number) (https://github.com/\(pr.slug)/pull/\(pr.number)) \(rest)"
+        }
+        return "\(text) It also \(rest)"
+    }
+
     /// What the banner says in place of its button once the message went by itself.
     var sent: String {
         switch self {
@@ -83,12 +97,17 @@ extension AppStore {
     nonisolated static let autoAskLimit = 3
     nonisolated static let autoAskWindow: TimeInterval = 2 * 3600
 
+    /// Whether a session is stopped at a permission prompt or a list of choices, where typed text
+    /// would pick an option.
+    nonisolated static func waitsOnChoice(_ status: SessionStatus) -> Bool {
+        status.ask != nil || (!status.isBusy && !status.takesReply)
+    }
+
     /// Why a message is not sent to a session by itself, or nil when it can be. `status` is the
     /// session as just read, `earlier` when its pull request's session was last sent one this way.
     nonisolated static func autoAskHeld(status: SessionStatus?, earlier: [Date], now: Date) -> String? {
         guard let status else { return "Its session did not answer, so it was not asked." }
-        // Text typed at a permission prompt or a list of choices would pick an option.
-        if status.ask != nil || (!status.isBusy && !status.takesReply) {
+        if waitsOnChoice(status) {
             return "Its session waits on an answer of yours, so it was not asked."
         }
         if earlier.filter({ now.timeIntervalSince($0) < autoAskWindow }).count >= autoAskLimit {
@@ -114,7 +133,7 @@ extension AppStore {
             }
             return
         }
-        let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
+        let text = ask.message(for: pr, news: true, custom: notify.askMessages[ask.rawValue])
         Task {
             // Read again: what is known of the session may be minutes old.
             await refreshSessionStatuses(force: true)
@@ -150,12 +169,39 @@ extension AppStore {
                           body: "No session on this Mac can be asked about pull request #\(pr.number).", link: pr.url, task: task.id)
             return
         }
-        let text = ask.message(slug: pr.slug, number: pr.number, custom: notify.askMessages[ask.rawValue])
+        let text = ask.message(for: pr, custom: notify.askMessages[ask.rawValue])
         Task {
             do {
                 try await deliver(text, to: session, runner: runner)
                 await refreshSessionStatuses(force: true)
             } catch {
+                Notifier.send(kind: .sessions, title: "Message not sent", subtitle: label(task),
+                              body: error.localizedDescription, session: session.worktreeId, task: task.id)
+            }
+        }
+    }
+
+    /// Sends a pull request's session what the user typed for it, as it is. Unlike a reply it may
+    /// go to a session at work, where the runner takes one then. One that was not sent is kept as
+    /// the session's draft, and a banner says why: the field it was typed in is gone by then.
+    func write(_ text: String, to session: AgentSession, task: TaskItem) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        sessionDrafts[session.id] = nil
+        Task {
+            // Read again: what is known of the session may be minutes old.
+            await refreshSessionStatuses(force: true)
+            do {
+                guard let runner = Runners.of(session), let status = status(of: session) else {
+                    throw ToolFailure.failed("\(session.name) did not answer.")
+                }
+                guard !Self.waitsOnChoice(status) else {
+                    throw ToolFailure.failed("\(session.name) waits on a permission or a choice, where a message would pick an option. Open it to answer there.")
+                }
+                try await deliver(text, to: session, runner: runner)
+                await refreshSessionStatuses(force: true)
+            } catch {
+                if (sessionDrafts[session.id] ?? "").isEmpty { sessionDrafts[session.id] = text }
                 Notifier.send(kind: .sessions, title: "Message not sent", subtitle: label(task),
                               body: error.localizedDescription, session: session.worktreeId, task: task.id)
             }

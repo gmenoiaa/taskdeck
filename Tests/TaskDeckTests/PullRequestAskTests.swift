@@ -44,6 +44,31 @@ final class PullRequestAskTests: XCTestCase {
                        "Close the ticket. Pull request: https://github.com/acme/shop/pull/12")
     }
 
+    /// SonarQube's issues are in no review, so a message about reviews alone leaves them out.
+    func testTheReviewMessageNamesOpenSonarIssues() {
+        let ask = PullRequestAsk.feedback
+        let plain = ask.message(slug: "acme/shop", number: 12)
+        XCTAssertEqual(ask.message(for: pr { $0.waiting = 1; $0.sonarIssues = 0 }), plain)
+
+        let only = ask.message(for: pr { $0.sonarIssues = 1 }, custom: "Read the reviews of {url}")
+        XCTAssertTrue(only.hasPrefix("Pull request #12 (https://github.com/acme/shop/pull/12) has 1 open SonarQube issue"), only)
+        XCTAssertFalse(only.contains("review"), "there is none to read")
+
+        let news = ask.message(for: pr { $0.sonarIssues = 1 }, news: true)
+        XCTAssertTrue(news.hasPrefix(plain + " It also has 1 open SonarQube issue"), news)
+
+        for reviewed in [pr { $0.waiting = 1; $0.sonarIssues = 3 }, pr { $0.unresolved = 1; $0.sonarIssues = 3 },
+                         pr { $0.changesRequested = true; $0.sonarIssues = 3 }] {
+            XCTAssertTrue(ask.message(for: reviewed).hasPrefix(plain + " It also has 3 open SonarQube issues"))
+        }
+        let own = ask.message(for: pr { $0.waiting = 1; $0.sonarIssues = 3 }, custom: "See {url}.")
+        XCTAssertTrue(own.hasPrefix("See https://github.com/acme/shop/pull/12. It also has 3 open SonarQube issues"), own)
+        XCTAssertFalse(own.contains("\n"))
+
+        let failing = pr { $0.checks = "failing"; $0.sonarIssues = 3 }
+        XCTAssertEqual(PullRequestAsk.checks.message(for: failing), PullRequestAsk.checks.message(slug: "acme/shop", number: 12))
+    }
+
     /// A task with no ticket yet has only its own description to give the agent.
     func testATaskWithNoTicketGivesItsOwnDescription() {
         var task = TaskItem(title: "Plan downgrade fails")
@@ -64,6 +89,14 @@ final class PullRequestAskTests: XCTestCase {
         XCTAssertTrue(held(nil))
         XCTAssertTrue(held(SessionStatus(kind: .yourTurn, ask: "Allow Bash?", takesReply: true)))
         XCTAssertTrue(held(SessionStatus(kind: .yourTurn)))
+    }
+
+    /// The user's own words go to a session at work too, never to one where they would pick an option.
+    func testAMessageIsNeverTypedAtAChoice() {
+        XCTAssertFalse(AppStore.waitsOnChoice(SessionStatus(kind: .working)))
+        XCTAssertFalse(AppStore.waitsOnChoice(SessionStatus(kind: .yourTurn, takesReply: true)))
+        XCTAssertTrue(AppStore.waitsOnChoice(SessionStatus(kind: .yourTurn)))
+        XCTAssertTrue(AppStore.waitsOnChoice(SessionStatus(kind: .yourTurn, ask: "Allow Bash?", takesReply: true)))
     }
 
     func testAutomaticAskStopsAfterTheLimit() {
