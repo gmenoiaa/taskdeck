@@ -424,7 +424,7 @@ struct ProductionDetails: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(open) { pr in
-                        row(icon: "arrow.triangle.pull", color: .secondary, name: OperatorProduction.name(pr.slug, pr.number), url: pr.url,
+                        row(icon: PullRequestIcon.name, color: .secondary, name: OperatorProduction.name(pr.slug, pr.number), url: pr.url,
                             title: pr.title, text: pr.draft == true ? "Draft, not merged yet." : "Open, not merged yet.")
                     }
                     ForEach(production.merges) { merge in
@@ -469,7 +469,7 @@ struct ProductionDetails: View {
     private func row(icon: String, color: Color, name: String, url: URL?, title: String?, text: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
-                Image(systemName: icon).font(.caption.weight(.bold)).foregroundStyle(color)
+                RowIcon(name: icon, pullRequest: PullRequestIcon.badge).font(.caption.weight(.bold)).foregroundStyle(color)
                 if let url { Link(name, destination: url) } else { Text(name) }
             }
             .font(.callout.weight(.semibold))

@@ -62,7 +62,7 @@ struct InboxRow<Heading: View, Text_: View, Actions: View>: View {
             if let ticked {
                 Toggle("Select", isOn: ticked).labelsHidden().frame(width: 18)
             } else {
-                Image(systemName: icon).foregroundStyle(color).frame(width: 18).padding(.top, 1)
+                RowIcon(name: icon).foregroundStyle(color).frame(width: 18).padding(.top, 1)
             }
             if wide {
                 opener
@@ -334,7 +334,7 @@ struct WaitingRow: View {
     private var icon: String {
         switch item.kind {
         case .yourTurn: return "bubble.left.fill"
-        case .pullRequest: return "arrow.triangle.pull"
+        case .pullRequest: return PullRequestIcon.name
         case .ticketComment: return "text.bubble"
         case .repository: return "questionmark.folder"
         case .notStarted: return "exclamationmark.triangle.fill"
@@ -504,7 +504,7 @@ struct SentNoticeRow: View {
     private var icon: String {
         switch Notice.Kind(rawValue: notice.kind) {
         case .sessions: return "bubble.left"
-        case .pullRequests: return "arrow.triangle.pull"
+        case .pullRequests: return PullRequestIcon.name
         case .comments: return "text.bubble"
         case .assigned: return "tray.and.arrow.down"
         case .reminders: return "bell"

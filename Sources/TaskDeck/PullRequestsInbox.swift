@@ -31,8 +31,8 @@ struct PullRequestsInbox: View {
                   },
                   choice: $shown, search: $search, searchPrompt: "Search pull requests",
                   empty: !listed.isEmpty ? nil : everything.isEmpty
-                      ? ("No pull requests yet", "arrow.triangle.pull", "Pull requests of your tasks, and your open ones on GitHub, show up here.")
-                      : ("Nothing to show", "arrow.triangle.pull", "No pull request matches what is picked above."),
+                      ? ("No pull requests yet", PullRequestIcon.name, "Pull requests of your tasks, and your open ones on GitHub, show up here.")
+                      : ("Nothing to show", PullRequestIcon.name, "No pull request matches what is picked above."),
                   note: "Open pull requests are read from GitHub every five minutes.") {
             InboxRefresh(loading: refreshing) { Task { await refresh(force: true) } }
         } rows: {
@@ -75,7 +75,7 @@ struct PullRequestRow: View {
     private var space: Project? { store.project(entry.spaces.first) }
 
     var body: some View {
-        InboxRow(icon: "arrow.triangle.pull", color: entry.group == .attention ? .orange : .secondary, clearHelp: nil,
+        InboxRow(icon: PullRequestIcon.name, color: entry.group == .attention ? .orange : .secondary, clearHelp: nil,
                  onOpen: open, onClear: {}) {
             Text(verbatim: pr.title ?? "\(pr.slug)#\(pr.number)").lineLimit(1)
         } text: {

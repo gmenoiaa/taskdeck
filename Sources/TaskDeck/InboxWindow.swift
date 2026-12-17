@@ -79,7 +79,11 @@ struct InboxPage<Value: Hashable, Rows: View, Actions: View>: View {
             filters
             Divider()
             if let empty {
-                ContentUnavailableView(empty.title, systemImage: empty.icon, description: Text(empty.text))
+                ContentUnavailableView {
+                    Label { Text(empty.title) } icon: { RowIcon(name: empty.icon, pullRequest: PullRequestIcon.large) }
+                } description: {
+                    Text(empty.text)
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { list in
