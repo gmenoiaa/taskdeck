@@ -738,7 +738,7 @@ struct PullRequestBadge: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "arrow.triangle.pull").font(.system(size: 9, weight: .bold))
+            Image(nsImage: PullRequestIcon.badge)
             if !compact { Text(label).font(.caption.weight(.medium)) }
         }
         .lineLimit(1)

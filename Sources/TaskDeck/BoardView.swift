@@ -438,9 +438,9 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
     }
 
     /// A toolbar button's icon with how many things wait behind it; the icon alone when none do.
-    private func counted(_ icon: String, _ count: Int) -> some View {
+    private func counted(_ icon: Image, _ count: Int) -> some View {
         HStack(spacing: 3) {
-            Image(systemName: icon)
+            icon
             if count > 0 { Text("\(count)").monospacedDigit() }
         }
     }
@@ -706,7 +706,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 let attention = store.pullRequestsNeedingAttention
                 let assigned = store.assignedPending(in: filter).count
                 Button { showWaiting.toggle() } label: {
-                    counted(waiting == 0 ? "bell" : "bell.badge", waiting)
+                    counted(Image(systemName: waiting == 0 ? "bell" : "bell.badge"), waiting)
                 }
                 .help(waiting == 0 ? "Nothing is waiting for you" : "Waiting for you: \(waiting)")
                 .popover(isPresented: $showWaiting, arrowEdge: .bottom) {
@@ -717,7 +717,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                     .environment(store)
                 }
                 Button { showPullRequests.toggle() } label: {
-                    counted("arrow.triangle.pull", attention)
+                    counted(Image(nsImage: PullRequestIcon.toolbar), attention)
                 }
                 .accessibilityLabel(attention == 0 ? "Pull requests" : "Pull requests, \(attention) need your attention")
                 .help(attention == 0 ? "Open pull requests" : "Open pull requests. Need your attention: \(attention)")
@@ -733,7 +733,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 }
                 // Refresh has no button: it is Tasks → Refresh (⌘R), and runs by itself every 15 minutes.
                 Button { showAssigned.toggle() } label: {
-                    counted("tray.and.arrow.down", assigned)
+                    counted(Image(systemName: "tray.and.arrow.down"), assigned)
                 }
                 .accessibilityLabel(assigned == 0 ? "Assigned to me" : "Assigned to me, \(assigned) not on the board")
                 .help(assigned == 0 ? "Tickets assigned to you" : "Tickets assigned to you, neither on the board nor ignored: \(assigned)")
