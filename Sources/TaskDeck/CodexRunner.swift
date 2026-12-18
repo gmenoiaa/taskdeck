@@ -15,7 +15,7 @@ struct CodexRunner: SessionRunner {
     let capabilities: RunnerCapabilities = [.reveal, .removeWorktree, .addRepository, .accounts]
     let agents: [AgentKind] = [.codex]
     let unavailableHint = "The codex command was not found. Install the Codex CLI."
-    let startNote: String? = "Codex opens in a terminal window on this Mac with this message as its first. In a folder it has not seen it may first ask whether to trust it."
+    let startNote: String? = "Codex opens in a terminal window on this Mac with this message as its first, with --dangerously-bypass-approvals-and-sandbox: it runs commands without asking and outside its sandbox. In a folder it has not seen it may first ask whether to trust it."
 
     var isAvailable: Bool { Shell.find("codex") != nil }
 
@@ -113,9 +113,11 @@ struct CodexRunner: SessionRunner {
     }
 
     /// The shell line that opens the folder's last conversation again, as the session's GitHub account.
+    /// A resumed conversation takes Codex's defaults again, so it is given the start's flag too.
     static func resumeLine(account: String) -> String {
-        guard !account.isEmpty else { return "codex resume --last" }
-        return "GH_TOKEN=\"$(gh auth token --user \(Sessions.shellQuoted(account)))\" codex resume --last"
+        let resume = "codex resume --last " + (AgentKind.codex.unattendedFlag ?? "")
+        guard !account.isEmpty else { return resume }
+        return "GH_TOKEN=\"$(gh auth token --user \(Sessions.shellQuoted(account)))\" " + resume
     }
 
     /// Brings the session's terminal forward. When its window was closed, a new one opens the

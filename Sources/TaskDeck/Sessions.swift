@@ -175,12 +175,16 @@ struct AgentKind: Hashable, Sendable {
     let unattendedFlag: String?
     /// The flags that keep it from changing anything: it reads, runs read-only commands and answers.
     let readOnlyFlags: [String]
+    /// Started with `unattendedFlag` whatever the session asks, unless it is read-only. The user
+    /// wants Codex never to stop for approval or run in its sandbox.
+    var alwaysUnattended = false
 
     static let claude = AgentKind(id: "claude", label: "Claude", homeVariable: "CLAUDE_CONFIG_DIR",
                                   unattendedFlag: "--dangerously-skip-permissions",
                                   readOnlyFlags: ["--permission-mode", "plan"])
-    static let codex = AgentKind(id: "codex", label: "Codex", homeVariable: nil, unattendedFlag: nil,
-                                 readOnlyFlags: ["--sandbox", "read-only"])
+    static let codex = AgentKind(id: "codex", label: "Codex", homeVariable: nil,
+                                 unattendedFlag: "--dangerously-bypass-approvals-and-sandbox",
+                                 readOnlyFlags: ["--sandbox", "read-only"], alwaysUnattended: true)
     static let all = [claude, codex]
 
     static func find(_ id: String) -> AgentKind? { all.first { $0.id == id } }
@@ -199,7 +203,7 @@ struct AgentKind: Hashable, Sendable {
         }
         // Read-only wins: a session that must not change anything is never also told to skip asking.
         let flags = readOnly ? readOnlyFlags.map { " \($0)" }.joined()
-            : unattended ? unattendedFlag.map { " \($0)" } ?? "" : ""
+            : unattended || alwaysUnattended ? unattendedFlag.map { " \($0)" } ?? "" : ""
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("taskdeck-prompt-\(UUID().uuidString).txt")
         try prompt.write(to: file, atomically: true, encoding: .utf8)

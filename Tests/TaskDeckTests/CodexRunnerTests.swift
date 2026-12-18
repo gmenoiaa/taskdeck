@@ -46,7 +46,7 @@ final class CodexRunnerTests: XCTestCase {
     }
 
     func testResumeLine() {
-        XCTAssertEqual(CodexRunner.resumeLine(account: ""), "codex resume --last")
+        XCTAssertEqual(CodexRunner.resumeLine(account: ""), "codex resume --last --dangerously-bypass-approvals-and-sandbox")
         XCTAssertTrue(CodexRunner.resumeLine(account: "me").contains("gh auth token --user"))
     }
 }

@@ -56,7 +56,7 @@ struct OrcaRunner: SessionRunner {
         let home = agent.homeVariable == nil ? "" : launch.home.trimmingCharacters(in: .whitespaces)
         let account = launch.githubAccount.trimmingCharacters(in: .whitespaces)
         // Orca's launcher takes no flags either, so a session that must not stop to ask is typed too.
-        let unattended = launch.unattended && agent.unattendedFlag != nil && !launch.readOnly
+        let unattended = (launch.unattended || agent.alwaysUnattended) && agent.unattendedFlag != nil && !launch.readOnly
         let customLaunch = !home.isEmpty || !account.isEmpty || unattended || launch.readOnly
 
         var args = ["worktree", "create", "--repo", "id:\(launch.repo.id)", "--name", launch.name, "--no-parent"]
