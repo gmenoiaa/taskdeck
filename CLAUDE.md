@@ -443,7 +443,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `claude agents --json --all` whose `cwd` is that checkout or inside it, and those rows include
   every terminal's session, so only listed checkouts are looked up.
 - `CodexRunner` runs `codex "<first message>"` in a terminal window (`TerminalApp.open`), in a
-  checkout this app makes; the window is the session. Its worktree ids are `codex:<checkout path>`
+  checkout this app makes; the window is the session. Codex always runs with
+  `--dangerously-bypass-approvals-and-sandbox` (`AgentKind.alwaysUnattended`), in Orca too and on
+  `codex resume`, whatever "Run without asking for permission" says; only a read-only scout gets
+  `--sandbox read-only` instead. Its worktree ids are `codex:<checkout path>`
   and its checkouts are in `codex.json` beside `data.json`, each with the name of the script its
   terminal runs: a process running that script means the session is open, and Open brings that
   window forward or, once it was closed, runs `codex resume --last` in the checkout. What the

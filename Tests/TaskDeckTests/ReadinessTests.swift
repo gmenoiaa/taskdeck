@@ -104,6 +104,10 @@ final class ReadinessTests: XCTestCase {
         XCTAssertFalse(claude.contains("dangerously"))
         let codex = try AgentKind.codex.launchLine(home: "", account: "", prompt: "p", unattended: false, readOnly: true)
         XCTAssertTrue(codex.contains("codex --sandbox read-only \"$P\""))
+        XCTAssertFalse(codex.contains("dangerously"))
+        let yolo = try AgentKind.codex.launchLine(home: "", account: "", prompt: "p", unattended: false)
+        XCTAssertTrue(yolo.contains("codex --dangerously-bypass-approvals-and-sandbox \"$P\""))
+        XCTAssertTrue(CodexRunner.resumeLine(account: "").hasSuffix("--dangerously-bypass-approvals-and-sandbox"))
         let plain = try AgentKind.claude.launchLine(home: "", account: "", prompt: "p", unattended: false)
         XCTAssertTrue(plain.contains("claude \"$P\""))
     }
