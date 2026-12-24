@@ -69,6 +69,15 @@ struct Notice {
             }
         }
 
+        /// The task the button is about, for the record of what was pressed away from the Mac.
+        var task: UUID {
+            switch self {
+            case .startTimer(let task, _), .snoozeHour(let task, _), .snoozeTomorrow(let task, _),
+                 .ask(_, let task, _), .askTicket(let task), .stopTimer(let task), .moveToDone(let task):
+                return task
+            }
+        }
+
         /// Hands the button to the store, as the banner's button does. False when this version
         /// does not know the action.
         @MainActor func perform() -> Bool {

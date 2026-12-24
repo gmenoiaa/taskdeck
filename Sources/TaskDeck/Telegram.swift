@@ -1,13 +1,15 @@
 import Foundation
 
 /// Telegram: a bot of the user's own, one per Mac, that gets each notification in the user's chat
-/// with it and takes back only what the banner takes: its buttons, and a reply to a session.
-/// Plus `/waiting`, which reads what the bell lists. Nothing typed there is ever run.
+/// with it and takes back what the banner takes: its buttons, and a reply to a session.
+/// Plus `/waiting`, which reads what the bell lists, and, when the user turned remote control on
+/// for this Mac, the fixed commands and buttons of `TelegramRemote`. Text typed there only ever
+/// reaches a session as its next message: nothing is run.
 struct TelegramChannel: NotificationChannel {
     static let id = "telegram"
     var id: String { Self.id }
     let label = "Telegram"
-    let privacyNote = "When this is on, the text of each notification sent to it (task and ticket titles, what an agent asked or answered, pull request and ticket comments) goes to Telegram's servers and to the chat you connected, where everyone in it can read it: keep a group to yourself. Chats with a bot are not end-to-end encrypted. What you send back comes the same way and is taken only from you, in the chat you connected: a reply to a session's notification, a notification's buttons, and /waiting."
+    let privacyNote = "When this is on, the text of each notification sent to it (task and ticket titles, what an agent asked or answered, pull request and ticket comments) goes to Telegram's servers and to the chat you connected, where everyone in it can read it: keep a group to yourself. Chats with a bot are not end-to-end encrypted. What you send back comes the same way and is taken only from you, in the chat you connected: a reply to a session's notification, a notification's buttons, and /waiting. With remote control on, the lists and task details you ask for go there too, and a session's whole last answer when you ask for it."
 
     /// Keychain accounts, service `local.taskdeck`. Per Mac, and deliberately not in
     /// `KeyShare.appAccounts`: two Macs reading one bot take each other's messages, so each Mac
@@ -99,10 +101,22 @@ enum TelegramAPI {
     /// Sends plain text, never parsed as Markdown or HTML: titles and agents' words are not ours to format.
     /// Returns the message's id, which a reply or a button press names.
     static func send(_ text: String, buttons: [String] = [], to chat: Int64, token: String) async throws -> Int {
+        let rows = buttons.enumerated().map { index, title in [Button(title: title, data: TelegramInbox.buttonData(index))] }
+        return try await send(text, rows: rows, to: chat, token: token)
+    }
+
+    /// A button under a message: what it says, and what a press sends back (64 bytes at most).
+    struct Button: Equatable {
+        var title: String
+        var data: String
+    }
+
+    /// The same with the buttons laid out in rows.
+    static func send(_ text: String, rows: [[Button]], to chat: Int64, token: String) async throws -> Int {
         var body: [String: Any] = ["chat_id": chat, "text": text, "link_preview_options": ["is_disabled": true]]
-        if !buttons.isEmpty {
-            body["reply_markup"] = ["inline_keyboard": buttons.enumerated().map { index, title in
-                [["text": title, "callback_data": TelegramInbox.buttonData(index)]]
+        if !rows.isEmpty {
+            body["reply_markup"] = ["inline_keyboard": rows.map { row in
+                row.map { ["text": $0.title, "callback_data": $0.data] }
             }]
         }
         let result = try await call("sendMessage", body, token: token)
@@ -130,6 +144,11 @@ enum TelegramAPI {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode([Update].self, from: data)
+    }
+
+    /// The commands the phone lists when "/" is typed in the chat with the bot.
+    static func setCommands(_ commands: [(name: String, what: String)], token: String) async throws {
+        _ = try await call("setMyCommands", ["commands": commands.map { ["command": $0.name, "description": $0.what] }], token: token)
     }
 
     /// The small note a button press shows on the phone; Telegram wants one for every press.
@@ -189,6 +208,10 @@ enum TelegramInbox {
         var reply: String?
         /// A button was pressed: its message offers nothing more.
         var used: Bool?
+        /// The buttons of a message remote control sent, in place of `actions`.
+        var offers: [TelegramOffer]?
+        /// Sent by remote control, not as a notification: taken back only while that is on.
+        var remote: Bool?
     }
 
     /// What one update asks for.
@@ -202,9 +225,17 @@ enum TelegramInbox {
         case moved(to: Int64)
         case help
         case waiting
+        /// Remote control's commands (`TelegramRemote`), with what was typed after them. Whether
+        /// this Mac takes them is decided where they are handled, not here.
+        case tasks(String)
+        case task(String)
+        case sessions
+        case status
         /// Text sent as a reply to one of the bot's messages.
         case reply(String, to: Int, sent: Date)
         case button(callback: String, message: Int, index: Int)
+        /// A press of a remote control button, by its place among the message's offers.
+        case offer(callback: String, message: Int, index: Int)
         /// A press from the connected chat that names no button of ours.
         case unknownButton(callback: String)
     }
@@ -214,6 +245,7 @@ enum TelegramInbox {
     private static let sentKey = "telegramSent"
 
     static func buttonData(_ index: Int) -> String { "a\(index)" }
+    static func offerData(_ index: Int) -> String { "o\(index)" }
 
     /// Who and what is connected, and which bot this is.
     struct Context {
@@ -229,11 +261,14 @@ enum TelegramInbox {
     static func command(for update: TelegramAPI.Update, in context: Context) -> Command {
         if let callback = update.callbackQuery {
             guard let chat = context.chat, let user = context.user, callback.from.id == user else { return .ignore }
+            // Only a place in what the message offered: a press can name nothing else.
             guard let message = callback.message, message.chat.id == chat,
-                  let data = callback.data, data.hasPrefix("a"), let index = Int(data.dropFirst()) else {
+                  let data = callback.data, let kind = data.first, kind == "a" || kind == "o",
+                  let index = Int(data.dropFirst()), index >= 0 else {
                 return .unknownButton(callback: callback.id)
             }
-            return .button(callback: callback.id, message: message.messageId, index: index)
+            return kind == "a" ? .button(callback: callback.id, message: message.messageId, index: index)
+                : .offer(callback: callback.id, message: message.messageId, index: index)
         }
         guard let message = update.message, message.chat.type == "private" || message.chat.isGroup else { return .ignore }
         let group = message.chat.isGroup
@@ -258,7 +293,16 @@ enum TelegramInbox {
             return .pair(chat: message.chat.id, user: from.id)
         }
         guard message.chat.id == chat, from.id == user else { return .ignore }
-        if let command { return command.name == "waiting" ? .waiting : .help }
+        if let command {
+            switch command.name {
+            case "waiting": return .waiting
+            case "tasks": return .tasks(command.rest)
+            case "task": return .task(command.rest)
+            case "sessions": return .sessions
+            case "status": return .status
+            default: return .help
+            }
+        }
         if let replied = message.replyToMessage, replied.from?.id == context.botId {
             return .reply(text, to: replied.messageId, sent: Date(timeIntervalSince1970: TimeInterval(message.date)))
         }
@@ -266,14 +310,15 @@ enum TelegramInbox {
         return group ? .ignore : .help
     }
 
-    /// Plain text: the title, what the banner says under it, the link, and how to answer.
+    /// Plain text: the title under its kind's mark, what the banner says under it, the link, and
+    /// how to answer.
     static func text(of notice: Notice) -> String {
-        var lines = [notice.title]
+        var lines = ["\(TelegramMark.notice(notice.kind)) \(notice.title)"]
         if !notice.text.isEmpty { lines.append(notice.text) }
-        if let link = notice.link { lines.append(link.absoluteString) }
-        if notice.reply != nil { lines.append("Reply to this message to answer the session.") }
-        // Telegram takes 4096 characters.
-        return String(lines.joined(separator: "\n").prefix(4000))
+        if let link = notice.link { lines.append("\(TelegramMark.link) \(link.absoluteString)") }
+        let how = notice.reply == nil ? "" : "\n\n\(TelegramMark.reply) Reply to this message to answer the session."
+        // Telegram takes 4096 characters, and the way to answer is kept whatever the length.
+        return String(lines.joined(separator: "\n").prefix(4000 - how.count)) + how
     }
 
     @MainActor static func remember(_ sent: Sent) {
@@ -320,6 +365,8 @@ enum TelegramInbox {
     @ObservationIgnored weak var store: AppStore?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var loopToken: String?
+    /// The bot and level whose commands the phone lists now, so they are sent once.
+    @ObservationIgnored private var listedCommands: String?
 
     private static let pairingMinutes = 10.0
 
@@ -416,6 +463,7 @@ enum TelegramInbox {
             do {
                 // Needed to tell commands for this bot from those for another Mac's in a group.
                 if botName == nil { botName = try await TelegramAPI.botName(token: token) }
+                await listCommands(token: token)
                 let offset = UserDefaults.standard.object(forKey: offsetKey(token)) as? Int
                 let updates = try await TelegramAPI.updates(after: offset, token: token)
                 if Task.isCancelled { return }
@@ -446,6 +494,21 @@ enum TelegramInbox {
         }
     }
 
+    /// Tells Telegram which commands to offer when "/" is typed: what this Mac takes at its
+    /// level. A convenience only, so a failure is left for the next round.
+    private func listCommands(token: String) async {
+        let level = TelegramRemote.level
+        let wanted = TelegramAPI.botId(token) + ":" + level.rawValue
+        guard listedCommands != wanted else { return }
+        if (try? await TelegramAPI.setCommands(TelegramRemote.commands(level), token: token)) != nil { listedCommands = wanted }
+    }
+
+    /// The level changed in the settings: the phone's list of commands follows.
+    func levelChanged() {
+        guard loop != nil, let token = loopToken else { return }
+        Task { await listCommands(token: token) }
+    }
+
     private func handle(_ update: TelegramAPI.Update, token: String) async {
         let context = TelegramInbox.Context(chat: chat, user: user, pairing: pairing,
                                             botId: Int64(TelegramAPI.botId(token)) ?? 0, botName: botName)
@@ -461,38 +524,102 @@ enum TelegramInbox {
             user = person
             pairingCode = nil
             pairingUntil = nil
-            await say("Connected to TaskDeck on \(macName).\n\n" + help, token: token)
+            await say("\(TelegramMark.done) Connected to TaskDeck on \(macName).\n\n" + help, token: token)
             apply()
         case .help:
             await say(help, token: token)
         case .waiting:
             await sendWaiting(token: token)
         case .reply(let text, let message, let sent):
-            guard let worktree = TelegramInbox.sent(message)?.reply else {
-                await say("That message has no session to answer. Reply to a notification about a session that is waiting for you, or send /waiting.", token: token)
+            let about = TelegramInbox.sent(message)
+            guard let worktree = about?.reply else {
+                await say("\(TelegramMark.refused) That message has no session to answer. Reply to a notification about a session that is waiting for you, or send /waiting.", token: token)
                 return
             }
+            // A session's message sent by remote control is answered only while that is still on.
+            if about?.remote == true, !(await allows(work: false, token: token)) { return }
             guard Date().timeIntervalSince(sent) < TelegramInbox.maxReplyAge else {
-                await say("Not sent: that reply is more than 15 minutes old, so the session may have moved on. Send it again if it still stands.", token: token)
+                await say("\(TelegramMark.refused) Not sent: that reply is more than 15 minutes old, so the session may have moved on. Send it again if it still stands.", token: token)
                 return
             }
             guard let store else { return }
-            store.reply(text, toSession: worktree) { [weak self] error in
-                Task { await self?.say(error.map { "Not sent: \($0.localizedDescription)" } ?? "Sent to the session.", token: token) }
+            store.reply(text, toSession: worktree) { [weak self, weak store] error in
+                if error == nil { store?.keepFromTelegram("Sent to a session: \(text)", session: worktree) }
+                Task { await self?.say(error.map { "\(TelegramMark.refused) Not sent: \($0.localizedDescription)" } ?? "\(TelegramMark.done) Sent to the session.", token: token) }
             }
         case .button(let callback, let message, let index):
             guard let sent = TelegramInbox.sent(message), sent.used != true, sent.actions.indices.contains(index) else {
-                try? await TelegramAPI.answer(callback, "This button can no longer be used.", token: token)
+                try? await TelegramAPI.answer(callback, "\(TelegramMark.refused) This button can no longer be used.", token: token)
                 return
             }
             let action = sent.actions[index]
             TelegramInbox.markUsed(message)
             let known = action.perform()
-            try? await TelegramAPI.answer(callback, known ? "\(action.title): passed to TaskDeck on \(macName)." : "This version of TaskDeck cannot do that.", token: token)
+            if known { store?.keepFromTelegram("Pressed “\(action.title)”.", task: action.task) }
+            try? await TelegramAPI.answer(callback, known ? "\(TelegramMark.done) \(action.title): passed to TaskDeck on \(macName)." : "\(TelegramMark.refused) This version of TaskDeck cannot do that.", token: token)
             if let chat { try? await TelegramAPI.clearButtons(message, chat: chat, token: token) }
         case .unknownButton(let callback):
-            try? await TelegramAPI.answer(callback, "This button can no longer be used.", token: token)
+            try? await TelegramAPI.answer(callback, "\(TelegramMark.refused) This button can no longer be used.", token: token)
+        case .tasks(let words):
+            if await allows(work: false, token: token) { await sendTasks(matching: words, token: token) }
+        case .task(let words):
+            if await allows(work: false, token: token) { await sendTask(named: words, token: token) }
+        case .sessions:
+            if await allows(work: false, token: token) { await sendSessions(token: token) }
+        case .status:
+            if await allows(work: false, token: token) { await sendStatus(token: token) }
+        case .offer(let callback, let message, let index):
+            await take(offer: index, of: message, callback: callback, token: token)
         }
+    }
+
+    /// Whether remote control goes that far on this Mac; says so in the chat when it does not.
+    func allows(work: Bool, token: String) async -> Bool {
+        let level = TelegramRemote.level
+        if work ? level.works : level.reads { return true }
+        await say(TelegramRemote.refusal(work: work, mac: macName), token: token)
+        return false
+    }
+
+    /// Sends one of remote control's messages and remembers what it offers: its buttons, and
+    /// the session a reply to it goes to. Returns nil when Telegram did not take it.
+    @discardableResult
+    func post(_ text: String, offers: [TelegramOffer] = [], perRow: Int = 1, reply: String? = nil, token: String) async -> Int? {
+        guard let chat else { return nil }
+        do {
+            let message = try await TelegramAPI.send(String(text.prefix(4000)), rows: TelegramRemote.rows(offers, perRow: perRow), to: chat, token: token)
+            if !offers.isEmpty || reply != nil {
+                TelegramInbox.remember(.init(message: message, date: Date(), actions: [], reply: reply, offers: offers, remote: true))
+            }
+            return message
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// A press of one of remote control's buttons. One that changes something is taken once and
+    /// only while its message is fresh; what it asks for is checked again where it is done.
+    private func take(offer index: Int, of message: Int, callback: String, token: String) async {
+        func note(_ text: String) async { try? await TelegramAPI.answer(callback, text, token: token) }
+        guard let sent = TelegramInbox.sent(message), sent.used != true, let offers = sent.offers, offers.indices.contains(index) else {
+            return await note("\(TelegramMark.refused) This button can no longer be used.")
+        }
+        let offer = offers[index]
+        guard offer.known != nil else { return await note("\(TelegramMark.refused) This version of TaskDeck cannot do that.") }
+        let level = TelegramRemote.level
+        guard offer.needsWork ? level.works : level.reads else {
+            return await note(TelegramRemote.refusal(work: offer.needsWork, mac: macName))
+        }
+        if offer.changes {
+            TelegramInbox.markUsed(message)
+            if let chat { try? await TelegramAPI.clearButtons(message, chat: chat, token: token) }
+            guard Date().timeIntervalSince(sent.date) < TelegramInbox.maxReplyAge else {
+                return await note("\(TelegramMark.refused) Not done: that button is more than 15 minutes old. Ask again.")
+            }
+        }
+        await note(offer.title)
+        await perform(offer, token: token)
     }
 
     /// What the bell lists, in one message, then each session whose turn it is in a message of
@@ -501,14 +628,15 @@ enum TelegramInbox {
         guard let store else { return }
         let items = store.uncleared
         guard !items.isEmpty else {
-            await say("Nothing is waiting for you on \(macName).", token: token)
+            await say("\(TelegramMark.done) Nothing is waiting for you on \(macName).", token: token)
             return
         }
         let lines = items.prefix(30).map { item in
-            "• " + [item.task.map(store.label) ?? item.title, item.detail].compactMap { $0 }.joined(separator: " — ")
+            let about = (item.task.map(store.label) ?? item.title).map { TelegramRemote.clip($0, to: 64) }
+            return "\(TelegramMark.waiting(item.kind)) " + [about, item.detail].compactMap { $0 }.joined(separator: " — ")
         }
-        var text = "Waiting for you on \(macName):\n" + lines.joined(separator: "\n")
-        if items.count > 30 { text += "\n…and \(items.count - 30) more." }
+        var text = "\(TelegramMark.state(.yourTurn)) Waiting for you on \(macName) (\(items.count))\n\n" + lines.joined(separator: "\n")
+        if items.count > 30 { text += "\n\n\(TelegramMark.more) \(items.count - 30) more." }
         await say(text, token: token)
 
         let turns = items.filter { item in
@@ -538,17 +666,21 @@ enum TelegramInbox {
         }
     }
 
-    private var macName: String { store?.machineName ?? "this Mac" }
+    var macName: String { store?.machineName ?? "this Mac" }
 
     private var help: String {
-        let waiting = isGroup ? "/waiting@\(botName ?? "this bot")" : "/waiting"
+        let to = isGroup ? "@\(botName ?? "this bot")" : ""
         let who = isGroup ? "\n\nIn this group it takes them only from the person who connected it." : ""
+        let remote = TelegramRemote.commands(TelegramRemote.level).filter { $0.name != "waiting" }
+            .map { "\n\(TelegramMark.command($0.name)) /\($0.name)\(to): \($0.what)" }.joined()
         return """
-        This bot takes only these:
-        • Reply to a notification about a session to send it your answer.
-        • Press a notification's button to do what the same button does on the Mac.
-        • \(waiting) lists what is waiting for you.
-        Nothing else you write here is run or sent anywhere.\(who)
+        \(TelegramMark.sessions) This bot takes only these:
+
+        \(TelegramMark.reply) Reply to a message about a session to send it your answer.
+        👆 Press a message's button to do what it says on the Mac.
+        \(TelegramMark.command("waiting")) /waiting\(to) lists what is waiting for you.\(remote)
+
+        \(TelegramMark.locked) Nothing else you write here is run or sent anywhere.\(who)
         """
     }
 }

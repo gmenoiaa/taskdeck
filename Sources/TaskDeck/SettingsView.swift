@@ -306,6 +306,7 @@ private struct ChannelSection: View {
 /// shown here, so a stranger who finds the bot cannot connect theirs.
 private struct TelegramSetup: View {
     @Binding var token: String
+    @AppStorage(TelegramRemote.key) private var remote = TelegramRemote.Level.off.rawValue
     private var bot: TelegramBot { TelegramBot.shared }
 
     var body: some View {
@@ -335,8 +336,28 @@ private struct TelegramSetup: View {
         if let problem = bot.problem {
             Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
         }
-        Text("Make a bot with @BotFather (/newbot), paste its token, then connect the chat. Reply to a session's notification to answer it, press a notification's buttons, or send /waiting; nothing else sent to the bot is acted on, and in a group only what you send counts. Each Mac needs a bot of its own: two Macs cannot read one bot, but both bots can be in one group, and a reply goes to the Mac whose message it answers. In a group, /waiting@ with the bot's name asks one Mac. Leave the bot's group privacy on in @BotFather, as it starts. Notices about shared things (reminders, pull requests, assigned tickets) come from the Mac you used last, so set up each Mac you want to hear from. The token is kept in this Mac's Keychain and is never shared with your other Macs.")
+        Picker("Remote control", selection: $remote) {
+            ForEach(TelegramRemote.Level.allCases) { Text($0.label).tag($0.rawValue) }
+        }
+        .onChange(of: remote) { bot.levelChanged() }
+        Text(remoteNote).font(.caption).foregroundStyle(.secondary)
+        Text("Make a bot with @BotFather (/newbot), paste its token, then connect the chat. Reply to a session's notification to answer it, press a notification's buttons, or send /waiting; besides what Remote control allows above, nothing else sent to the bot is acted on, and in a group only what you send counts. Each Mac needs a bot of its own: two Macs cannot read one bot, but both bots can be in one group, and a reply goes to the Mac whose message it answers. In a group, /waiting@ with the bot's name asks one Mac. Leave the bot's group privacy on in @BotFather, as it starts. Notices about shared things (reminders, pull requests, assigned tickets) come from the Mac you used last, so set up each Mac you want to hear from. The token is kept in this Mac's Keychain and is never shared with your other Macs.")
             .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+extension TelegramSetup {
+    /// What the chosen level lets the chat do, and what it never does.
+    fileprivate var remoteNote: String {
+        let never = " Whatever is chosen, nothing sent from Telegram runs a command, merges, writes to a ticket or to GitHub, or answers an agent's permission or question with choices. What was done from Telegram is listed in the Inbox. This Mac only."
+        switch TelegramRemote.Level(rawValue: remote) ?? .off {
+        case .off:
+            return "Off: the chat only answers notifications and takes /waiting." + never
+        case .read:
+            return "The chat can also list the board and this Mac's sessions (/tasks, /task, /sessions, /status), read a session's whole last answer, and write to any session here that is waiting for a message. Those lists and answers go to Telegram's servers." + never
+        case .work:
+            return "As Read and reply, and the chat can also put a not-started task in the agents' queue (a session then starts with nobody at the Mac), choose its repository, stop a working Claude Code session, and move a task to another column without asking about the ticket. Each of these is confirmed with a second button. Anyone who gets into your Telegram account can do the same." + never
+        }
     }
 }
 

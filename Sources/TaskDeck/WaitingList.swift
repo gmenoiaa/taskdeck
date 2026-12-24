@@ -502,6 +502,8 @@ struct SentNoticeRow: View {
     }
 
     private var icon: String {
+        // Not a notification: something done from the phone, kept in the same list.
+        if notice.kind == TelegramRemote.noticeKind { return "paperplane" }
         switch Notice.Kind(rawValue: notice.kind) {
         case .sessions: return "bubble.left"
         case .pullRequests: return PullRequestIcon.name
