@@ -61,11 +61,19 @@ extension AppStore {
 
     /// The repository picked by hand for a task the queue could not place.
     func setQueueRepository(_ repoId: String, for id: UUID) {
-        guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
+        guard noteQueueRepository(repoId, for: id) else { return }
+        Task { await runAgentQueue() }
+    }
+
+    /// The same without starting the queue, for a caller that runs it and waits for the outcome.
+    /// False when the task is gone.
+    @discardableResult
+    func noteQueueRepository(_ repoId: String, for id: UUID) -> Bool {
+        guard let i = tasks.firstIndex(where: { $0.id == id }) else { return false }
         tasks[i].queueRepoId = repoId
         tasks[i].queueNote = nil
         save()
-        Task { await runAgentQueue() }
+        return true
     }
 
     func retryQueued(_ id: UUID) {

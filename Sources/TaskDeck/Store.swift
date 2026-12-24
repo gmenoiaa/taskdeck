@@ -797,9 +797,10 @@ final class AppStore {
         if changedColumn, let column = column(columnId) { askStatus(afterMoving: id, to: column) }
     }
 
-    /// A move asked for through `board.sock`. Like the moves the app makes itself (the agent queue,
-    /// a merge) it asks nothing about the ticket and sends nothing to the tracker, and it starts
-    /// no timer: the operator moving a card is not the user starting on it. Entering the agents'
+    /// A move asked for through `board.sock`, or from Telegram (`remoteMove`). Like the moves the
+    /// app makes itself (the agent queue, a merge) it asks nothing about the ticket and sends
+    /// nothing to the tracker, and it starts no timer: the operator moving a card is not the user
+    /// starting on it, and a move from a phone has nobody at the Mac to answer or to be working. Entering the agents'
     /// column queues the task as a drag does; Done stops this Mac's timer on it.
     func operatorMove(_ id: UUID, to columnId: String) {
         guard let i = tasks.firstIndex(where: { $0.id == id }), column(columnId) != nil,

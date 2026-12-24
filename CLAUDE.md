@@ -493,13 +493,38 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   `startgroup` link adds the bot to, so both Macs' bots can share one group. The chat and the
   user who sent the code are saved (`telegram-chat`, `telegram-user`), and only that user, in
   that chat, is listened to. It takes a reply to one of its own messages that names a session, a
-  press of a message's button (once), and `/waiting`; in a group a command for another bot, a
+  press of a message's button (once), `/waiting`, and what remote control adds (below); in a group a command for another bot, a
   reply to another bot and plain talk are ignored, and elsewhere other text gets the help and
   does nothing (`TelegramInbox.command`, `TelegramTests`). A group that becomes a supergroup is
   followed to its new id. A reply
   older than 15 minutes is not sent. What each message offers is in `UserDefaults`
-  (`telegramSent`), this Mac only. Never add a command that runs anything or that the Mac's
-  banners and bell do not already offer.
+  (`telegramSent`), this Mac only. Never add a command that runs anything; beyond what the Mac's
+  banners and bell already offer, only remote control adds any.
+- Remote control (`TelegramRemote.swift`, `docs/plans/telegram-remote.md`) is what the connected
+  chat may ask beyond that, so work carries on away from the Mac. Off by default, per Mac
+  (`TelegramRemote.key` in `UserDefaults`): `read` takes `/tasks`, `/task`, `/sessions`, `/status`,
+  a task's card, a session's whole last answer and a reply to a session's message; `work` also
+  queues a not-started task for the agents, chooses its repository, stops a session and moves a
+  task. A level this build does not know is off. The commands are cases of
+  `TelegramInbox.Command` and the buttons are `TelegramOffer.Kind`, and those two lists are the
+  limit (`TelegramRemoteTests` names every kind): typed text only ever reaches a session, through
+  `AppStore.reply`; never add one that runs a command, merges, writes to a tracker or GitHub,
+  answers a permission or a question with choices, or changes a setting. A button's data is only
+  its place among what its message offered (`Sent.offers`), so a press names nothing. One that
+  changes something (`TelegramOffer.changes`) is asked for twice (Queue and Stop send a second
+  message; a column or a repository is the second step), works once, within 15 minutes of its
+  message, and what does it checks the state again; a new change follows the same three. A task
+  is written from `BoardTask`, never `TaskItem`, like the operator's. A move is `operatorMove`:
+  no status question, nothing to the tracker, no timer; the agents' column is entered only by
+  `remoteQueue`. Every message to a session and every change from Telegram is kept with
+  `keepFromTelegram` (the notice history, kind `telegram`), so it shows in the Inbox. Reads ask
+  the runners again but never force GitHub (`refreshSessionStatuses()` without `force`). The
+  settings text says what each level sends and allows; keep it true.
+- Every message the bot sends starts its lines with a mark from `TelegramMark`, the one place
+  they are chosen, so a state or a column has the same mark in a list, a card, a button and a
+  notification; a list ends with what its marks stand for. Titles in a list are clipped
+  (`TelegramRemote.clip`) so a line stays one or two rows on a phone. The marks are for the chat
+  only: what `keepFromTelegram` keeps, and everything the Mac itself shows, stays plain text.
 - With sync on, notices about shared data (reminders, standups, assigned issues, unlogged time,
   pull request news and the status polling behind it) come from one Mac only, `leadMac`
   (`Hosts.swift`): the Mac the user sat down at most recently (`HostState.presentSince`), else the
