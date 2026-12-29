@@ -149,6 +149,15 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   allow only that script. The app rewrites and commits it before each start; raise
   `OperatorHome.version` when the runbook changes, and keep every verb in it (`OperatorTests`).
   Its session and suggestions are in `operator-state.json`, this Mac only, never synced.
+- An operator that stopped is got going again (`OperatorRevival.swift`, `reviveOperator` after each
+  round of the session loop), per Mac, on unless turned off (`OperatorRevival.key`). Stopped is
+  neither busy nor in a `board wait` for 90 seconds, as read again just before acting. First the
+  fixed `OperatorRevival.message`, at most twice an hour; when its runner takes none, it is gone,
+  or it stops again, its session is forgotten and `startOperator` run, at most three times in
+  three hours, then a banner and nothing more. Never after the user's own Stop
+  (`OperatorState.stoppedByUser`, until the next Start), never at a permission or a list of
+  choices, never while the runner does not answer, and a new session only in a runner with
+  `startsAlone`. `OperatorRevival.step` decides; a new case goes there with its test.
 - `board wait` returns news worked out by comparing the board between looks
   (`OperatorEvents.changes`), numbered per run of the app with a cursor `<run>:<n>`. The board is
   looked at every second while a wait is open and every session-loop round while an operator

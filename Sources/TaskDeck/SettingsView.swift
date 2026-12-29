@@ -712,6 +712,7 @@ private struct OperatorSection: View {
     @AppStorage(OperatorHome.Key.runner) private var runner = ""
     @AppStorage(OperatorHome.Key.agent) private var agent = ""
     @AppStorage(OperatorScouts.enabledKey) private var scouts = false
+    @AppStorage(OperatorRevival.key) private var revive = true
     @AppStorage(OperatorScouts.limitKey) private var scoutLimit = 1
     @AppStorage(OperatorActions.queueBudgetKey) private var queueBudget = OperatorActions.defaultQueueBudget
 
@@ -731,6 +732,9 @@ private struct OperatorSection: View {
                     Text("A session in \(store.operatorRunner.label) needs you to begin it: Start opens it and waits for you to send the first message.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Toggle("Get the operator going again when it stops", isOn: $revive)
+                Text("An operator that neither works nor waits for news for a minute and a half is sent a message asking it to carry on, at most twice an hour. If it takes none, or stops again, its session is forgotten here and a new one started, at most three times in three hours. Each is a turn on your account. Not after your own Stop, not while it asks for a permission or a choice, and only in a runner that starts sessions alone.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Let the operator start scout and verifier sessions", isOn: $scouts)
                 if scouts {
                     Stepper("At most \(max(scoutLimit, 1)) at a time", value: $scoutLimit, in: 1...OperatorScouts.maxLimit)

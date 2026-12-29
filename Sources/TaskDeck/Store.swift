@@ -291,6 +291,12 @@ final class AppStore {
     var operatorStarting = false
     /// Why the operator could not be started or stopped; nil when nothing went wrong.
     var operatorProblem: String?
+    /// For `reviveOperator`: since when the operator is seen stopped, and what was tried.
+    @ObservationIgnored var operatorStoppedSince: Date?
+    @ObservationIgnored var operatorNudges: [Date] = []
+    @ObservationIgnored var operatorRestarts: [Date] = []
+    @ObservationIgnored var operatorReviving = false
+    @ObservationIgnored var operatorGaveUp = false
     /// News on the board for `board wait` (`OperatorEvents.swift`).
     @ObservationIgnored let operatorEvents = OperatorEventLog()
     @ObservationIgnored var readinessCheckedAt = Date.distantPast
@@ -414,6 +420,7 @@ final class AppStore {
                 }
                 // After the statuses are fresh, so stopped sessions are news at once.
                 self?.observeOperatorBoard()
+                await self?.reviveOperator()
                 // Whatever the app is doing: the user asked from another Mac and waits for it.
                 await self?.runStartRequests()
                 self?.noticeTimers()
