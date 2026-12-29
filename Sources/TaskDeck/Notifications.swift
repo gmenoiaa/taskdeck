@@ -571,6 +571,13 @@ enum Notifier {
             if response.actionIdentifier == Notifier.reviewAction, let link = info["review"] as? String {
                 Task { @MainActor in Notifier.onReview?(link) }
             }
+            if response.actionIdentifier == Notifier.reviewNowAction, let link = info["review"] as? String {
+                Task { @MainActor in Notifier.onReviewNow?(link) }
+            }
+            if response.actionIdentifier == Notifier.cleanReviewAction,
+               let id = (info["cleanReview"] as? String).flatMap(UUID.init(uuidString:)) {
+                Task { @MainActor in Notifier.onCleanReview?(id) }
+            }
             if response.actionIdentifier == Notifier.stopAction, let id = (info["stopTimer"] as? String).flatMap(UUID.init(uuidString:)) {
                 Task { @MainActor in Notifier.onStopTimer?(id) }
             }
@@ -650,14 +657,20 @@ enum Notifier {
     static let stopAction = "stop-timer"
     static let doneAction = "move-to-done"
     static let reviewAction = "start-review"
+    static let reviewNowAction = "start-review-now"
+    static let cleanReviewAction = "clean-review"
     /// Set by the store: text typed in a session's banner, and the session's worktree id.
     @MainActor static var onReply: ((String, String) -> Void)?
     /// Set by the store: "Stop Timer" on the banner of a timer that has run for hours.
     @MainActor static var onStopTimer: ((UUID) -> Void)?
     /// Set by the store: "Move to Done" on the banner of a merged pull request.
     @MainActor static var onMoveToDone: ((UUID) -> Void)?
-    /// Set by the store: "Start Review…" on a review request's banner, with the pull request's link.
+    /// Set by the store: "Choose Options…" on a review request's banner, with the pull request's link.
     @MainActor static var onReview: ((String) -> Void)?
+    /// "Start Review" beside it, which starts the review without the sheet.
+    @MainActor static var onReviewNow: ((String) -> Void)?
+    /// "Clean Up" on the banner of a review whose pull request was merged or closed, with its task.
+    @MainActor static var onCleanReview: ((UUID) -> Void)?
     /// A pull request banner's button: what to ask, and of which pull request's session.
     struct Ask {
         var ask: PullRequestAsk
@@ -782,12 +795,16 @@ enum Notifier {
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Message to the session")
         let stop = UNNotificationAction(identifier: stopAction, title: "Stop Timer", options: [])
         let done = UNNotificationAction(identifier: doneAction, title: "Move to Done", options: [])
-        // It opens a sheet to confirm, so the app has to come forward.
-        let review = UNNotificationAction(identifier: reviewAction, title: "Start Review…", options: [.foreground])
+        // It opens a sheet to confirm, so the app has to come forward. The one without the dots
+        // starts the review as the sheet would have filled it in, and stays in the background.
+        let review = UNNotificationAction(identifier: reviewAction, title: CodeReview.optionsButton, options: [.foreground])
+        let reviewNow = UNNotificationAction(identifier: reviewNowAction, title: "Start Review", options: [])
+        let cleanReview = UNNotificationAction(identifier: cleanReviewAction, title: "Clean Up", options: [])
         let askTicket = UNNotificationAction(identifier: askTicketAction, title: TicketCommentAsk.button, options: [])
         center.setNotificationCategories(Set([
             UNNotificationCategory(identifier: askTicketAction, actions: [askTicket], intentIdentifiers: []),
-            UNNotificationCategory(identifier: reviewAction, actions: [review], intentIdentifiers: []),
+            UNNotificationCategory(identifier: reviewAction, actions: [reviewNow, review], intentIdentifiers: []),
+            UNNotificationCategory(identifier: cleanReviewAction, actions: [cleanReview], intentIdentifiers: []),
             UNNotificationCategory(identifier: replyAction, actions: [reply], intentIdentifiers: []),
             UNNotificationCategory(identifier: stopAction, actions: [stop], intentIdentifiers: []),
             UNNotificationCategory(identifier: doneAction, actions: [done], intentIdentifiers: []),
@@ -804,7 +821,8 @@ enum Notifier {
     /// session, and with `askTicket` (a task) the one that asks its session to read the ticket's new
     /// comment; with `reply` (a worktree id), a text field whose text goes to that session; with
     /// `stopTimer`, the button that stops the task's timer, with `done`, the one that moves it to Done, and with `review` (a pull
-    /// request's link), the one that opens the review sheet on it; with `operatorNotice`, the
+    /// request's link), the two that start its review, at once or from the review sheet; with `cleanReview`
+    /// (a review's task), the one that removes its worktree and archives it; with `operatorNotice`, the
     /// buttons of that operator notice (`OperatorButtons`), about `task` in `space`. Any notice about
     /// a task names it in `task`, unless one of the others does: the history opens it.
     /// A click goes to the first of `opens` that is still there: the standup, the agent session
@@ -813,11 +831,11 @@ enum Notifier {
     static func send(kind: Notice.Kind, title: String, subtitle: String? = nil, body: String, startTask: UUID? = nil,
                      since: Date? = nil, standup: UUID? = nil, session: String? = nil, link: URL? = nil,
                      opens: [NoticeTarget]? = nil, reminder: (task: UUID, id: UUID)? = nil, ask: Ask? = nil, askTicket: UUID? = nil, reply: String? = nil,
-                     stopTimer: UUID? = nil, done: UUID? = nil, review: String? = nil,
+                     stopTimer: UUID? = nil, done: UUID? = nil, review: String? = nil, cleanReview: UUID? = nil,
                      operatorNotice: OperatorNotice? = nil, task: UUID? = nil, space: UUID? = nil, choices: [String] = [],
                      operatorRecord: UUID? = nil) {
-        // The operator's buttons and answers stay on the Mac: a channel gets its text only. So does
-        // Start Review, which opens a sheet that has to be confirmed there.
+        // The operator's buttons and answers stay on the Mac: a channel gets its text only. So do
+        // Start Review, which starts an agent on somebody else's code, and a review's Clean Up.
         var actions: [Notice.Action] = []
         if let startTask, let since { actions.append(.startTimer(task: startTask, since: since)) }
         if let reminder {
@@ -881,6 +899,10 @@ enum Notifier {
         if let review {
             content.categoryIdentifier = reviewAction
             info["review"] = review
+        }
+        if let cleanReview {
+            content.categoryIdentifier = cleanReviewAction
+            info["cleanReview"] = cleanReview.uuidString
         }
         var choiceCategory: UNNotificationCategory?
         if let operatorNotice {

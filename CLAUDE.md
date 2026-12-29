@@ -307,9 +307,9 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   its runner takes one, never at a permission or a list of choices (`waitsOnChoice`). What is typed
   and not sent, or could not be, stays in `sessionDrafts`, in memory.
   `hasOpenRemarks` is either of the two, or `waiting`.
-- The Inbox window (`InboxWindow.swift`) has a tab for each of the toolbar's three lists:
-  notifications (`NotificationsInbox.swift`, ⇧⌘N), pull requests (`PullRequestsInbox.swift`, ⇧⌘P)
-  and assigned tickets (`AssignedInbox.swift`, ⌘I). Open it with `store.showInbox` and then
+- The Inbox window (`InboxWindow.swift`) has a tab for each of the toolbar's four lists:
+  notifications (`NotificationsInbox.swift`, ⇧⌘N), pull requests (`PullRequestsInbox.swift`, ⇧⌘P),
+  reviews (`Reviews.swift`, ⌥⌘R) and assigned tickets (`AssignedInbox.swift`, ⌘I). Open it with `store.showInbox` and then
   `openWindow(id: "inbox")`. The tabs share the space picked, the page (`InboxPage`) and the row
   (`InboxRow`, `RowActions`), which is also the popups' row: `wideRows` says which of the two it is
   in. Give a new list the same parts, not a layout of its own.
@@ -325,9 +325,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   one in `PullRequestOverview.entries`, with a session or not, except those whose badge is already
   on a row above.
 - The toolbar's bell, pull requests and assigned tickets each open a popup first (`PopupList`;
-  `WaitingList.swift`, `ToolbarPopups.swift`), with "Show All…" for the Inbox. A button's number is
-  counted from the same list its popup shows: the "Needs your attention" group of every space's pull
-  requests, and `assignedPending(in:)` of the space shown. The cross on a ticket ignores it.
+  `WaitingList.swift`, `ToolbarPopups.swift`), with "Show All…" for the Inbox. The pull requests'
+  popup has a tab for the user's own and one for reviews (`PullRequestsAndReviewsPopup`). A button's
+  number is counted from the same list its popup shows: the "Needs your attention" group of every
+  space's pull requests plus `reviewsWaiting`, and `assignedPending(in:)` of the space shown. The cross on a ticket ignores it.
 - `store.now` changes every second. On the board it is read only in small views of their own
   (`StretchClock`, `TaskTotal`, `TodayTotal`, `RunningTimerLabel`), never in `BoardView` or
   `TaskCard`: a card redrawn each second builds its right-click menu again, which closes the
@@ -552,9 +553,25 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   per account, the requests already seen, and the ones told that still stand. The first look at an
   account only takes note, and the bell lists only what was told, never the backlog. Pull requests
   opened by bots are left out; team requests have their own setting. An account that did not answer
-  keeps its list, and a request that went and comes back is news again. "Start Review…" (banner and
-  bell) opens the review sheet with the link and the account that was asked; it never starts a
-  session by itself, since the code is somebody else's, and no channel gets that button.
+  keeps its list, and a request that went and comes back is news again. "Choose Options…" (`CodeReview.optionsButton`; banner,
+  bell and the Reviews tab) opens the review sheet with the link and the account that was asked.
+  "Start Review" beside it (`startReviewNow`) starts with what the sheet would have filled in, as a
+  `SessionRequest` for this Mac, and opens the sheet instead when no space works in the repository,
+  its runner lacks `startsAlone` or does not have the repository. Nothing starts a review without
+  one of those presses, since the code is somebody else's, and no channel gets either button.
+- A review is a task marked as one (`TaskItem.review`, `Reviews.swift`), never a card:
+  `tasks(in:project:)` leaves it out, so the board, the operator (`operatorTasks`) and Telegram's
+  lists never show it, while its sessions, banners, time and sync work as any task's. The Inbox's
+  Reviews tab and the Reviews half of the toolbar's pull requests popup list them (`Reviews.entries`): asked of the user, under way,
+  finished. One is finished (`reviewEnded`, which also makes it `isDone`) when the lead Mac sees
+  its pull request merged or closed (`refreshReviewStates`, every five minutes, told once with a
+  Clean Up button) or the user marks it. Its worktree is removed in the cleanup window, under
+  "Finished reviews", like any other, and the review is archived once none is left
+  (`archiveCleanedReviews`); the Reviews tab only opens that window, or archives. The banner's
+  Clean Up (`cleanUpReview`, `Reviews.cleanup`) does both without asking, so never forced, and not
+  while a session works or its runner is silent. Cards the sheet
+  made before are converted once per Mac (`convertReviewCards`); "Show as a Card" sets `review`
+  to false, which is never converted again.
 - Sync stamps are saved as seconds with their fraction (`SyncMeta`, schema 2): whole-second dates
   made two edits in the same second look like a tie. A tie picks the larger record bytes, so both
   Macs agree.

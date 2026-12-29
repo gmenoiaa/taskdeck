@@ -219,7 +219,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
         guard !search.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
         func lastActivity(_ task: TaskItem) -> Date { task.entries.map { $0.end ?? $0.start }.max() ?? task.createdAt }
         return store.tasks
-            .filter { $0.archived && $0.status == columnId && (filter == nil || $0.projectId == filter) }
+            .filter { $0.archived && !$0.isReview && $0.status == columnId && (filter == nil || $0.projectId == filter) }
             .filter(matches)
             .sorted { lastActivity($0) > lastActivity($1) }
     }
@@ -705,6 +705,7 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                 // Inbox starts, and the tickets of the space shown here.
                 let attention = store.pullRequestsNeedingAttention
                 let assigned = store.assignedPending(in: filter).count
+                let reviews = store.reviewsWaiting
                 Button { showWaiting.toggle() } label: {
                     counted(Image(systemName: waiting == 0 ? "bell" : "bell.badge"), waiting)
                 }
@@ -716,15 +717,19 @@ private func fits(_ task: TaskItem, _ filter: BoardFilter) -> Bool {
                     })
                     .environment(store)
                 }
+                // One button for both: your own pull requests and the reviews of other people's.
                 Button { showPullRequests.toggle() } label: {
-                    counted(Image(nsImage: PullRequestIcon.toolbar), attention)
+                    counted(Image(nsImage: PullRequestIcon.toolbar), attention + reviews)
                 }
-                .accessibilityLabel(attention == 0 ? "Pull requests" : "Pull requests, \(attention) need your attention")
-                .help(attention == 0 ? "Open pull requests" : "Open pull requests. Need your attention: \(attention)")
+                .accessibilityLabel(attention + reviews == 0 ? "Pull requests and reviews"
+                                    : "Pull requests and reviews, \(attention + reviews) wait for you")
+                .help(attention + reviews == 0 ? "Open pull requests and reviews"
+                      : "Pull requests that need your attention: \(attention). Reviews asked of you, or whose session waits for you: \(reviews)")
                 .popover(isPresented: $showPullRequests, arrowEdge: .bottom) {
-                    PullRequestsPopup(showAll: {
+                    PullRequestsAndReviewsPopup(attention: attention, reviews: reviews, close: { showPullRequests = false },
+                                                showAll: { tab in
                         showPullRequests = false
-                        openInbox(.pullRequests)
+                        openInbox(tab)
                     }, openTask: { id in
                         showPullRequests = false
                         showTask(id)
@@ -1125,6 +1130,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Show Pull Requests") { openInbox(.pullRequests) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Show Reviews") { openInbox(.reviews) }
+                .keyboardShortcut("r", modifiers: [.command, .option])
             Button("Show Tickets Assigned to Me") { openInbox(.assigned) }
                 .keyboardShortcut("i", modifiers: .command)
             Divider()

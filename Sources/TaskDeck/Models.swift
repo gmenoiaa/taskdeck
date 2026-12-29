@@ -428,6 +428,13 @@ struct TaskItem: Identifiable, Codable, Hashable {
     /// A session the user asked another Mac to start for this task, from the Start session or the
     /// review sheet (`RemoteStart.swift`). Only that Mac acts on it, and clears it once started. Synced.
     var startRequest: SessionRequest?
+    /// A code review of somebody else's pull request (`url`). It is listed in the Inbox's Reviews
+    /// tab and never as a card (`Reviews.swift`). Synced.
+    var review: Bool?
+    /// How a review ended: its pull request was `merged` or `closed`, or the user said it is `done`.
+    /// Nil while it is under way. Synced.
+    var reviewEnded: String?
+    var isReview: Bool { review == true }
     var order: Double = 0
     /// The latest column changes, oldest first. Only moves made since this was added are known.
     var moves: [ColumnMove]?

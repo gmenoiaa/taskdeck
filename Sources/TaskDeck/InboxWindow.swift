@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// The tabs of the Inbox window: the full view of each of the toolbar's three popups.
+/// The tabs of the Inbox window: the full view of each of the toolbar's four popups.
 enum InboxTab: CaseIterable {
-    case notifications, pullRequests, assigned
+    case notifications, pullRequests, reviews, assigned
 
     var label: String {
         switch self {
         case .notifications: return "Notifications"
         case .pullRequests: return "Pull Requests"
+        case .reviews: return "Reviews"
         case .assigned: return "Assigned to Me"
         }
     }
@@ -22,7 +23,7 @@ extension AppStore {
     }
 }
 
-/// Notifications, pull requests and assigned tickets in one window, a tab each. The three share
+/// Notifications, pull requests, reviews and assigned tickets in one window, a tab each. They share
 /// one layout (`InboxPage`, `InboxRow`) and the space picked, so moving between them changes only
 /// what is listed.
 struct InboxWindow: View {
@@ -34,6 +35,7 @@ struct InboxWindow: View {
             switch store.inboxTab {
             case .notifications: NotificationsInbox()
             case .pullRequests: PullRequestsInbox()
+            case .reviews: ReviewsInbox()
             case .assigned: AssignedInbox()
             }
         }

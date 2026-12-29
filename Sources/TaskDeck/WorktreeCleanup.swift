@@ -13,6 +13,8 @@ struct TaskWorktree: Hashable, Identifiable {
 private struct RemoveWorktrees: ViewModifier {
     @Environment(AppStore.self) private var store
     @Binding var pending: [TaskWorktree]
+    /// Told which ones went, after each try.
+    var removed: ([TaskWorktree]) -> Void = { _ in }
     @State private var failures: [(item: TaskWorktree, reason: String)] = []
 
     private var title: String {
@@ -43,6 +45,12 @@ private struct RemoveWorktrees: ViewModifier {
             + "Committed work stays on its branch, which \(Self.runner(of: failures.map(\.item))) keeps unless it is merged."
     }
 
+    private func remove(_ items: [TaskWorktree], force: Bool) async {
+        let failed = await store.removeWorktrees(items, force: force)
+        failures = failed
+        removed(items.filter { item in !failed.contains { $0.item == item } })
+    }
+
     func body(content: Content) -> some View {
         content
             .confirmationDialog(title, isPresented: Binding(get: { !pending.isEmpty }, set: { if !$0 { pending = [] } }),
@@ -50,7 +58,7 @@ private struct RemoveWorktrees: ViewModifier {
                 Button(pending.count == 1 ? "Remove Worktree" : "Remove \(pending.count) Worktrees", role: .destructive) {
                     let items = pending
                     pending = []
-                    Task { failures = await store.removeWorktrees(items) }
+                    Task { await remove(items, force: false) }
                 }
                 Button("Cancel", role: .cancel) { pending = [] }
             } message: {
@@ -63,7 +71,7 @@ private struct RemoveWorktrees: ViewModifier {
                     failures = []
                     // Whatever still fails now (an agent's process holding a file, say) is reported
                     // again, with the same offer.
-                    Task { failures = await store.removeWorktrees(items, force: true) }
+                    Task { await remove(items, force: true) }
                 }
                 Button("Keep", role: .cancel) { failures = [] }
             } message: {
@@ -73,14 +81,14 @@ private struct RemoveWorktrees: ViewModifier {
 }
 
 extension View {
-    func removingWorktrees(_ pending: Binding<[TaskWorktree]>) -> some View {
-        modifier(RemoveWorktrees(pending: pending))
+    func removingWorktrees(_ pending: Binding<[TaskWorktree]>, removed: @escaping ([TaskWorktree]) -> Void = { _ in }) -> some View {
+        modifier(RemoveWorktrees(pending: pending, removed: removed))
     }
 }
 
 /// Why a worktree is offered in the cleanup window. In the order the window lists them.
 enum CleanupReason: Int, CaseIterable, Comparable {
-    case archived, merged, closed, done
+    case archived, merged, closed, done, review
 
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
@@ -90,17 +98,20 @@ enum CleanupReason: Int, CaseIterable, Comparable {
         case .merged: return "Done, pull request merged"
         case .closed: return "Done, pull request closed"
         case .done: return "Done, no pull request merged"
+        case .review: return "Finished reviews"
         }
     }
 
     /// Why a session's worktree is no longer needed; nil while its task still needs it. Only an
     /// archived task or one in a Done column lets it go: a merged pull request alone does not, since
     /// a task still in progress or in review may get more work in the same worktree. The pull
-    /// request only sorts a Done task's worktree: the runner's word first, then the task's saved
+    /// request only sorts a Done task's worktree (a finished review has a group of its own): the runner's word first, then the task's saved
     /// pull requests from that worktree, since a runner such as Claude Code does not know them.
     static func of(_ session: AgentSession, in task: TaskItem, status: SessionStatus.Kind?,
                    doneColumns: Set<String>) -> CleanupReason? {
         if task.archived { return .archived }
+        // A review is on no column: it is over when its pull request ended or the user said so.
+        if task.isReview { return task.reviewEnded == nil ? nil : .review }
         guard doneColumns.contains(task.status) else { return nil }
         if status == .prMerged { return .merged }
         if status == .prClosed { return .closed }
