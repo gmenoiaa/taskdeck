@@ -38,12 +38,28 @@ enum OperatorHold {
         Set(notices.filter(\.open).flatMap { $0.covers ?? [] })
     }
 
-    /// Why a session stopped on a permission or a list of choices is not escalated: only the user
-    /// answers those, and the app's own notification has said so. Nil when the last news of the
-    /// task is something else, or when the user gets no session notifications.
-    static func escalationRefused(asks: Bool, lastNews: OperatorEvent.Kind?, sessionNotices: Bool) -> String? {
-        guard asks, sessionNotices, lastNews == .sessionAsks else { return nil }
-        return "The session waits on a permission or a list of choices. The user already got a notification of it, and only they can answer. Write in the log instead, if there is anything to add."
+    /// What a session of the task waits on, as the app's own notification told the user.
+    enum Told {
+        /// A permission or a list of choices, which only the user answers.
+        case choice
+        /// Its turn is over, and the banner carried what it last said.
+        case words
+    }
+
+    /// Why a session's stop is not escalated: the app's own notification has told it, with the
+    /// session's words. The operator answers in minutes, not seconds, so its notice came long after
+    /// the banner and said the same again. Nil when the last news of the task is something else,
+    /// or when the user gets no session notifications.
+    static func escalationRefused(told: Told?, lastNews: OperatorEvent.Kind?, sessionNotices: Bool) -> String? {
+        guard sessionNotices else { return nil }
+        switch told {
+        case .choice where lastNews == .sessionAsks:
+            return "The session waits on a permission or a list of choices. The user already got a notification of it, and only they can answer. Write in the log instead, if there is anything to add."
+        case .words where lastNews == .sessionStopped:
+            return "The user already got a notification that this session stopped, with what it last said. Do not repeat it: write in the log if you have something to add, and escalate only when something new happens."
+        default:
+            return nil
+        }
     }
 }
 
@@ -57,6 +73,16 @@ extension AppStore {
               operatorWaits > 0 || operatorStatus?.isBusy == true,
               let task = self.task(task) else { return false }
         return project(task.projectId)?.operatorSees == true
+    }
+
+    /// What the app's own banner said of a session of the task that still waits. A banner still
+    /// held is not told yet: an escalation takes its place.
+    func toldOfSession(_ task: TaskItem) -> OperatorHold.Told? {
+        let waiting = sessions(of: task).filter { !$0.isRemote }.compactMap { session in
+            status(of: session).flatMap { $0.isBusy ? nil : (session, $0) }
+        }
+        if waiting.contains(where: { $0.1.kind == .yourTurn && $0.1.ask != nil }) { return .choice }
+        return waiting.contains { toldTurns.contains(Self.turnRow($0.0)) } ? .words : nil
     }
 
     /// Sends news about a task, after giving the operator the time to tell it better. `post` sends

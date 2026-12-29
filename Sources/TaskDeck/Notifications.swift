@@ -270,6 +270,7 @@ extension AppStore {
             for session_ in sessions(of: task) where !session_.isRemote {
                 guard let id = session_.worktreeId, let status = status(of: session_) else { continue }
                 seen[id] = status.kind
+                if status.isBusy { toldTurns.remove(Self.turnRow(session_)) }
                 if let before = sessionKinds[id], Self.wasAnswered(from: before, to: status.kind) { noticeAnswered(task) }
                 // From monitoring too: the agent may end there without working again. Going
                 // into it is no stop, the agent carries on by itself.
@@ -287,7 +288,10 @@ extension AppStore {
                     let session = link == nil ? id : nil
                     let reply = canReply(to: session_, status: status) ? id : nil
                     let name = label(task), summary = status.summary
-                    let post = {
+                    let row = Self.turnRow(session_)
+                    let post = { [weak self] in
+                        // Only a banner with the agent's words stands for what the operator would say.
+                        if summary != nil { self?.toldTurns.insert(row) }
                         Notifier.send(kind: .sessions, title: title, subtitle: summary == nil ? nil : name, body: summary ?? name,
                                       session: session, link: link, reply: reply, task: task.id)
                     }

@@ -217,7 +217,10 @@ Redmine, Jira, GitHub or Claude API call succeeded unless it actually ran.
   own news, says ready to merge or answered the session). Its notice keeps the bell's rows it
   stands for (`OperatorNoticeRecord.covers`), left out of `waitingItems` while it is open; news on
   a row lists it again. A permission or a list of choices is never held, and `escalate` on it is
-  refused: only the user answers those, and the app has said so. Send any new news the operator
+  refused: only the user answers those, and the app has said so. So is `escalate` on a stop whose
+  banner already went out with the session's words (`toldTurns`, `OperatorHold.escalationRefused`)
+  while it is the task's last news: the operator mostly speaks minutes later, not within the hold,
+  and would only repeat the question. Send any new news the operator
   also hears of through `sendUnlessOperatorDoes`, with its bell row. It works on one Mac only:
   what the lead tells is not held for an operator on another.
 - After a merge (`OperatorProduction.swift`), a space with `Project.deployRule` has its merged pull

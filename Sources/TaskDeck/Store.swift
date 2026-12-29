@@ -54,6 +54,9 @@ final class AppStore {
     /// request id: what keeps an agent that cannot fix its checks from being asked for ever.
     /// Banners waiting for the operator to tell the same news better (`OperatorHold`).
     @ObservationIgnored var heldNotices: [OperatorHold.Held] = []
+    /// The stopped sessions (`turnRow`) whose banner went out with what the agent last said, until
+    /// they work again: the operator is not let to tell the same a second time.
+    @ObservationIgnored var toldTurns: Set<String> = []
     @ObservationIgnored var autoAsked: [String: [Date]] = [:]
     /// What was typed for a session and not sent, by `AgentSession.id`: a popover closes at any
     /// click beside it. In memory only.
