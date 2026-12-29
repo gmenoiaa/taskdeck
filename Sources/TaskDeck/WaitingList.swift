@@ -189,7 +189,7 @@ private struct RowPill: View {
 }
 
 /// A text field for an answer, under a row whose Reply was pressed.
-private struct ReplyField: View {
+struct ReplyField: View {
     @Environment(\.wideRows) private var wide
     let placeholder: String
     @Binding var text: String
@@ -293,7 +293,8 @@ struct WaitingRow: View {
         case .reviewRequest:
             var review: [RowAction] = []
             if Runners.anyAvailable, let link = item.link {
-                review.append(RowAction("Start Review…") { store.openReview = link.absoluteString })
+                review.append(RowAction("Start Review") { close(); Task { await store.startReviewNow(link.absoluteString, show: true) } })
+                review.append(RowAction(CodeReview.optionsButton) { close(); store.openReview = link.absoluteString })
             }
             return RowActions([review, [RowAction("Open Pull Request") { open(.link) }]])
         }
@@ -497,6 +498,7 @@ struct SentNoticeRow: View {
         case .operator: return "Open Operator"
         case .assigned: return "Open Assigned Tickets"
         case .notifications: return "Show Waiting"
+        case .reviews: return "Show Reviews"
         case .unlogged: return "Log Time…"
         }
     }

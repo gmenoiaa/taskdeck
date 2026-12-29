@@ -158,7 +158,12 @@ extension AppStore {
         guard let repo else {
             throw ToolFailure.failed("\(runner.label) on \(machineName) does not have \(request.repoSlug ?? request.repoName).")
         }
-        let settings = launchSettings(project, slug: repo.slug)
+        var settings = launchSettings(project, slug: repo.slug)
+        // A review's repository is somebody else's: the account that was asked can read it for certain.
+        if request.review, let slug = request.repoSlug, let number = request.pullRequest,
+           let asked = reviewRequests.account(for: CodeReview.PullRequest(slug: slug, number: number)) {
+            settings.account = asked
+        }
         var base = settings.base
         if let number = request.pullRequest {
             base = try await GitHub.fetchPullRequest(number, in: repo.path, account: settings.account)

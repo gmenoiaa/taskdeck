@@ -116,6 +116,7 @@ struct PullRequestPopover: View {
                     if let page = pr.url {
                         Button("Open Pull Request") { Browser.open(page, space: store.project(task.projectId)) }
                             .keyboardShortcut(.defaultAction)
+                        CopyLinkButton(link: page)
                     }
                     AskSessionMenu(pr: pr, task: task) { writing = true }
                 }

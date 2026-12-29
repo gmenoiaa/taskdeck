@@ -50,6 +50,46 @@ struct ShowAll: View {
     }
 }
 
+/// The toolbar's one popup for pull requests: the user's own, and the reviews of other people's,
+/// a tab each. It opens on the one with something waiting, the user's own first.
+struct PullRequestsAndReviewsPopup: View {
+    /// What each tab counts, as the button adds them up.
+    let attention: Int
+    let reviews: Int
+    let close: () -> Void
+    let showAll: (InboxTab) -> Void
+    let openTask: (UUID) -> Void
+    @State private var showsReviews: Bool
+
+    init(attention: Int, reviews: Int, close: @escaping () -> Void, showAll: @escaping (InboxTab) -> Void,
+         openTask: @escaping (UUID) -> Void) {
+        self.attention = attention
+        self.reviews = reviews
+        self.close = close
+        self.showAll = showAll
+        self.openTask = openTask
+        _showsReviews = State(initialValue: attention == 0 && reviews > 0)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Show", selection: $showsReviews) {
+                Text(attention == 0 ? "Mine" : "Mine (\(attention))").tag(false)
+                Text(reviews == 0 ? "Reviews" : "Reviews (\(reviews))").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .tint(nil)
+            .padding([.top, .horizontal], 14)
+            if showsReviews {
+                ReviewsPopup(close: close, showAll: { showAll(.reviews) }, openTask: openTask)
+            } else {
+                PullRequestsPopup(showAll: { showAll(.pullRequests) }, openTask: openTask)
+            }
+        }
+    }
+}
+
 /// The toolbar's pull requests: the open ones of every space, what needs the user first. Merged
 /// and closed ones, the search and the filters are in the Inbox (`PullRequestsInbox`).
 struct PullRequestsPopup: View {

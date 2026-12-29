@@ -25,6 +25,10 @@ enum CodeReview {
         return PullRequest(slug: slug, number: number)
     }
 
+    /// Beside "Start Review", which starts at once: the same start, from the review sheet. Named
+    /// for what differs, since two buttons that both say "Start Review" read as one.
+    static let optionsButton = "Choose Options…"
+
     static let standardCommand = "/code-review high {number}"
 
     /// Used when neither the space nor Settings has its own.
@@ -113,7 +117,6 @@ struct CodeReviewView: View {
     /// has not edited it, and it may be filled in again.
     @State private var filled = ""
     @State private var checkOut = true
-    @State private var addCard = true
     @State private var loading = true
     @State private var starting = false
     @State private var progress = ""
@@ -196,7 +199,7 @@ struct CodeReviewView: View {
                     Text("None").tag(UUID?.none)
                     ForEach(store.projects) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
-                .help("Its Claude home, GitHub account and code review message are used, and the card goes on its board.")
+                .help("Its Claude home, GitHub account and code review message are used, and the review is listed under it in the Inbox.")
                 Section {
                     DisclosureGroup("Options", isExpanded: $showOptions) { options }
                 }
@@ -207,7 +210,7 @@ struct CodeReviewView: View {
                     if let promptProblem {
                         Text(promptProblem).font(.caption).foregroundStyle(.red)
                     }
-                    Text("It comes from the space's code review message, or the one in Settings, Review. The pull request itself was written by somebody else, and the agent can run commands in the checkout.")
+                    Text("It comes from the space's code review message, or the one in Settings, Review. The pull request itself was written by somebody else, and the agent can run commands in the checkout. The review is listed in the Inbox, under Reviews, not on the board.")
                         .font(.caption).foregroundStyle(.secondary)
                     if !isRemote { RunnerNotes.Send(runner: runner) }
                 }
@@ -282,10 +285,6 @@ struct CodeReviewView: View {
             RunnerNotes.Accounts(runner: runner)
         }
         TextField("Worktree name", text: $name)
-        // A session on another Mac shows here only on a card: its Mac publishes sessions by task.
-        Toggle("Add a card to the board", isOn: isRemote ? .constant(true) : $addCard)
-            .disabled(isRemote)
-            .help(isRemote ? "Always on for another Mac: the card is where its session shows on this board." : "On: a card for the review goes in In progress, with the session on it, so its status, notifications and time tracking work as for a task. Off: the session is only started in \(runner.label).")
     }
 
     /// Something in Options keeps Start off, so it must not stay folded away.
@@ -450,17 +449,10 @@ struct CodeReviewView: View {
         }
     }
 
-    /// The card for the review, in In progress. A Jira space would ask Jira about any reference
-    /// every refresh, so there the pull request is named in the title instead.
+    /// The review, as the Inbox's Reviews tab lists it: a task that is never a card, so the
+    /// session's status, notifications and time tracking work as for any task.
     private func reviewCard(_ pullRequest: CodeReview.PullRequest) -> TaskItem {
-        let heading = title.isEmpty ? pullRequest.ref : title
-        let asRef = project?.kind != .jira
-        var task = TaskItem(projectId: spaceId, ref: asRef ? pullRequest.ref : "",
-                            title: asRef ? "Review: \(heading)" : "Review \(pullRequest.ref): \(title)",
-                            url: pullRequest.url,
-                            status: store.columns.first { $0.role == .inProgress }?.id ?? store.defaultColumnId)
-        task.title = task.title.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
-        return task
+        store.reviewTask(for: pullRequest, title: title, space: spaceId)
     }
 
     private var reviewComment: String {
@@ -514,14 +506,9 @@ struct CodeReviewView: View {
             let session = try await runner.start(SessionLaunch(
                 repo: repo, name: name.trimmingCharacters(in: .whitespaces), agent: agentKind, prompt: prompt,
                 comment: reviewComment, home: takesHome ? homeTyped : "", githubAccount: githubAccount, baseBranch: base))
-            if addCard {
-                let task = reviewCard(pullRequest)
-                store.upsert(task)
-                store.addSession(session, to: task.id, repoId: repo.id, githubAccount: githubAccount, remember: false)
-            } else {
-                // Nothing in the app leads to this session, so the runner is shown on it.
-                await Runners.reveal(session)
-            }
+            let task = reviewCard(pullRequest)
+            store.upsert(task)
+            store.addSession(session, to: task.id, repoId: repo.id, githubAccount: githubAccount, remember: false)
             dismiss()
         } catch {
             self.error = "\(runner.label) could not start the session: \(error.localizedDescription)"

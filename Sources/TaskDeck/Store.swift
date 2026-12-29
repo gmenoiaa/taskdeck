@@ -69,6 +69,7 @@ final class AppStore {
     /// Reviews asked of the user on GitHub: those already seen, and those the bell lists.
     var reviewRequests = ReviewRequests()
     @ObservationIgnored var refreshingReviewRequests = false
+    @ObservationIgnored var refreshingReviewStates = false
     /// Waiting items the user cleared from the bell's list, by `WaitingItem.id`.
     var clearedWaiting: Set<String> = []
     /// Where reviews and comments were announced up to, by pull request page, from before each
@@ -368,6 +369,9 @@ final class AppStore {
         Notifier.onStopTimer = { [weak self] id in self?.stopTimer(id) }
         Notifier.onMoveToDone = { [weak self] id in self?.moveToDone(id) }
         Notifier.onReview = { [weak self] link in self?.openReview = link }
+        Notifier.onReviewNow = { [weak self] link in Task { await self?.startReviewNow(link) } }
+        Notifier.onCleanReview = { [weak self] id in Task { await self?.cleanUpReview(id) } }
+        convertReviewCards()
         Notifier.onOperator = { [weak self] action, notice, text in self?.answerOperatorNotice(action, notice, text: text) }
         Notifier.onOperatorChoice = { [weak self] choice, question, notice in self?.pickOperatorChoice(choice, question: question, notice) }
         Notifier.onReminder = { [weak self] task, id, snooze in self?.answerReminder(task: task, id: id, snooze: snooze) }
@@ -398,6 +402,7 @@ final class AppStore {
         reviewRequestLoop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refreshReviewRequests()
+                await self?.refreshReviewStates()
                 try? await Task.sleep(for: .seconds(5 * 60))
             }
         }
@@ -745,7 +750,8 @@ final class AppStore {
     func task(_ id: UUID) -> TaskItem? { tasks.first { $0.id == id } }
 
     func tasks(in columnId: String, project filter: UUID?) -> [TaskItem] {
-        tasks.filter { $0.status == columnId && !$0.archived && (filter == nil || $0.projectId == filter) }
+        // A review is in the Inbox's Reviews tab, never on the board.
+        tasks.filter { $0.status == columnId && !$0.archived && !$0.isReview && (filter == nil || $0.projectId == filter) }
             .sorted { $0.order < $1.order }
     }
 
@@ -887,7 +893,7 @@ final class AppStore {
         tasks.filter { $0.goalId == goalId }.sorted { $0.order < $1.order }
     }
 
-    func isDone(_ task: TaskItem) -> Bool { task.archived || role(of: task.status) == .done }
+    func isDone(_ task: TaskItem) -> Bool { task.archived || role(of: task.status) == .done || task.reviewEnded != nil }
 
     /// Goals to show for a space: those with a task in it, and those with no task yet, which
     /// would otherwise be nowhere to be found. Active first, finished last.

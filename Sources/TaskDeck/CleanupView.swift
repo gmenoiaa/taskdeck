@@ -16,8 +16,8 @@ struct CleanupView: View {
                 ContentUnavailableView(
                     "Nothing to clean up",
                     systemImage: "checkmark.circle",
-                    description: Text("Worktrees show up here once their task is archived or moved to Done. "
-                                      + "A merged pull request alone is not enough."))
+                    description: Text("Worktrees show up here once their task is archived or moved to Done, or their review is finished. "
+                                      + "A merged pull request alone is not enough for a task."))
                     .frame(maxHeight: .infinity)
             } else {
                 List {
@@ -67,7 +67,8 @@ struct CleanupView: View {
             .actionBar()
         }
         .frame(minWidth: 560, minHeight: 360)
-        .removingWorktrees($removing)
+        // A finished review has nothing left to list once its worktree is gone.
+        .removingWorktrees($removing) { store.archiveCleanedReviews($0.map(\.taskId)) }
     }
 
     private var note: String {

@@ -160,21 +160,22 @@ extension AppStore {
         guard fresh.count <= Self.reviewBanners else {
             let lines = fresh.prefix(4).map { "\($0.pullRequest.ref) \($0.title)" }.joined(separator: "\n")
             Notifier.send(kind: .pullRequests, title: "\(fresh.count) pull requests wait for your review",
-                          body: lines + (fresh.count > 4 ? "\n…" : ""), opens: [.notifications])
+                          body: lines + (fresh.count > 4 ? "\n…" : ""), opens: [.reviews])
             return
         }
         for request in fresh {
             Notifier.send(kind: .pullRequests, title: "Review requested: \(request.pullRequest.ref)", subtitle: request.title,
-                          body: "\(request.asks) in \(request.slug).", link: request.link,
+                          body: "\(request.asks) in \(request.slug).", link: request.link, opens: [.link],
                           review: Runners.anyAvailable ? request.pullRequest.url : nil)
         }
     }
 
-    /// The requests the bell lists: told, still asked for, and with no card for the review on the
-    /// board. A card in a Done column does not count: the review is still asked for.
+    /// The requests the bell lists: told, still asked for, and with no review started for them
+    /// (the Reviews tab lists that one, until it is cleaned up). A card the user made of the pull
+    /// request counts too, but not in a Done column: the review is still asked for.
     var reviewRequestsPending: [ReviewRequest] {
         guard !reviewRequests.open.isEmpty else { return [] }
-        let underWay = Set(tasks.lazy.filter { !$0.archived && self.role(of: $0.status) != .done }
+        let underWay = Set(tasks.lazy.filter { !$0.archived && ($0.isReview || self.role(of: $0.status) != .done) }
             .compactMap { CodeReview.pullRequest($0.url) }.map { "\($0.slug.lowercased())#\($0.number)" })
         return reviewRequests.open.filter { !underWay.contains($0.id) }
     }

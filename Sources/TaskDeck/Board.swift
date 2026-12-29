@@ -264,7 +264,8 @@ extension AppStore {
     /// The tasks an operator may see: not archived, in a space with the operator on.
     var operatorTasks: [TaskItem] {
         let seen = Set(projects.filter(\.operatorSees).map(\.id))
-        return tasks.filter { !$0.archived && $0.projectId.map(seen.contains) == true }
+        // A review is not on the board, so not the operator's to see or move.
+        return tasks.filter { !$0.archived && !$0.isReview && $0.projectId.map(seen.contains) == true }
     }
 
     func boardTask(_ task: TaskItem, detailed: Bool) -> BoardTask {

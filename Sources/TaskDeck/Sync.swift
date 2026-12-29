@@ -33,7 +33,9 @@ enum SyncSchema {
     // 15: a pull request's unresolved review threads are counted apart (`TaskPullRequest.unresolved`)
     //    and no longer in `waiting`.
     // 16: a pull request's open SonarQube issues (`TaskPullRequest.sonarIssues`).
-    static let current = 16
+    // 17: a code review is a task marked as one (`TaskItem.review`, `reviewEnded`), listed in the
+    //    Inbox and not on the board; an older build would show it as a card and drop the mark.
+    static let current = 17
 }
 
 /// This Mac, as told apart from the user's other Macs. Made once and kept in this Mac's user

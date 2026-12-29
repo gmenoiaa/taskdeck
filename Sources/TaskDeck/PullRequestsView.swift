@@ -57,6 +57,7 @@ struct PullRequestsList: View {
                     if let page = pr.url {
                         Button("Open") { Browser.open(page, space: space) }
                             .help("Open the pull request in the browser")
+                        CopyLinkButton(link: page)
                     }
                 }
                 .controlSize(.small)
@@ -161,6 +162,32 @@ struct PullRequestChips: View {
             .padding(.horizontal, 7).padding(.vertical, 2)
             .foregroundStyle(color)
             .background(color.opacity(0.15), in: Capsule())
+    }
+}
+
+/// Puts a pull request's address on the clipboard, and says so for a moment: nothing else on
+/// screen changes when something is copied.
+struct CopyLinkButton: View {
+    let link: URL
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(link.absoluteString, forType: .string)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "link")
+                // Both symbols in the same room, so the buttons beside it do not move.
+                .frame(width: 16)
+        }
+        .tint(nil)
+        .help(copied ? "Copied" : "Copy the pull request's link")
+        .accessibilityLabel(copied ? "Link copied" : "Copy Link")
     }
 }
 

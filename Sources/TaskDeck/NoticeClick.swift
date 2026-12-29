@@ -14,8 +14,8 @@ enum NoticeTarget: String, CaseIterable {
     case board
     /// The operator's own session.
     case `operator`
-    /// The Inbox, on its tickets or its notifications.
-    case assigned, notifications
+    /// The Inbox, on its tickets, its notifications or its reviews.
+    case assigned, notifications, reviews
     /// The window that sends tracked time to the tracker.
     case unlogged
 
@@ -152,7 +152,7 @@ extension AppStore {
         case .link: return click.link != nil
         case .task, .comments, .time, .board: return click.task.flatMap { task($0) } != nil
         case .operator: return operatorState.session != nil
-        case .assigned, .notifications, .unlogged: return true
+        case .assigned, .notifications, .reviews, .unlogged: return true
         }
     }
 
@@ -171,6 +171,7 @@ extension AppStore {
         case .operator: Task { await openOperator() }
         case .assigned: openInbox = .assigned
         case .notifications: openInbox = .notifications
+        case .reviews: openInbox = .reviews
         case .unlogged: openPending = true
         }
     }
