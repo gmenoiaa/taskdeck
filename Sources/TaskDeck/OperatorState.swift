@@ -16,6 +16,8 @@ struct OperatorSuggestion: Codable, Equatable, Identifiable {
 /// for the person at that Mac.
 struct OperatorState: Codable, Equatable {
     var session: AgentSession?
+    /// The user stopped it: it is not started again (`OperatorRevival`) until they start it.
+    var stoppedByUser: Bool?
     var suggestions: [OperatorSuggestion] = []
     /// Suggestions the user dismissed, by task id string, with the column it was in then. The
     /// same task is not suggested again until it has moved.
@@ -43,6 +45,7 @@ struct OperatorState: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         session = try c.decodeIfPresent(AgentSession.self, forKey: .session)
+        stoppedByUser = try c.decodeIfPresent(Bool.self, forKey: .stoppedByUser)
         suggestions = try c.decodeIfPresent([OperatorSuggestion].self, forKey: .suggestions) ?? []
         dismissed = try c.decodeIfPresent([String: String].self, forKey: .dismissed) ?? [:]
         readiness = try c.decodeIfPresent([OperatorReadiness].self, forKey: .readiness) ?? []

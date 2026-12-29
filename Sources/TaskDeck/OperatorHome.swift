@@ -339,7 +339,7 @@ extension AppStore {
             let session = try await runner.start(SessionLaunch(
                 repo: repo, name: "operator-\(stamp)", agent: operatorAgent, prompt: OperatorHome.firstMessage,
                 comment: "TaskDeck operator"))
-            setOperatorState { $0.session = session }
+            setOperatorState { $0.session = session; $0.stoppedByUser = nil }
             logOperator(.board, "Started the operator in \(runner.label).")
             observeOperatorBoard()
             await refreshSessionStatuses(force: true)
@@ -350,13 +350,20 @@ extension AppStore {
 
     func stopOperator() async {
         guard let session = operatorState.session else { return }
-        if let problem = await stop(session) { operatorProblem = problem } else { logOperator(.board, "Stopped the operator.") }
+        // Before it stops, so the watch does not take the stop for a failure.
+        setOperatorState { $0.stoppedByUser = true }
+        if let problem = await stop(session) {
+            operatorProblem = problem
+            setOperatorState { $0.stoppedByUser = nil }
+        } else {
+            logOperator(.board, "Stopped the operator.")
+        }
     }
 
     /// Forgets the operator's session here. Its checkout and conversation stay in the runner.
     func forgetOperator() {
         guard operatorState.session != nil else { return }
-        setOperatorState { $0.session = nil }
+        setOperatorState { $0.session = nil; $0.stoppedByUser = nil }
         logOperator(.board, "Forgot the operator's session.")
     }
 
