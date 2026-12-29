@@ -6,7 +6,7 @@ import Foundation
 /// no remote. The app writes it again before each start, so a new build brings its runbook.
 enum OperatorHome {
     /// Raised when the runbook changes, so the folder gets a new commit.
-    static let version = 13
+    static let version = 14
 
     static var url: URL { BoardCoding.folder.appendingPathComponent("operator", isDirectory: true) }
 
@@ -164,9 +164,10 @@ enum OperatorHome {
       `failed` notifies the user by itself.
     - `bin/taskdeck escalate [--task <task>] <reason>` — a notification saying the user is
       needed, with your reason. Not twice for the same task within half an hour; use it for what
-      only the user can do, and the log for everything else. The app holds its own notification
-      of the same news for 20 seconds and yours takes its place, so decide quickly, name the
-      task, and say what happened as well as what you need.
+      only the user can do, and the log for everything else. The app tells the user itself of
+      every session that stops, with what it last said, so a stop the user was told of is
+      refused: never escalate only to repeat a session's question. Name the task, and say what
+      happened as well as what you need.
 
     `escalate`, `mergeable` and `verified ... failed` take up to three `--option <answer>`: short
     answers (one line, 40 characters at most) the user can pick on the notification instead of
@@ -222,8 +223,10 @@ enum OperatorHome {
        - `sessionStopped`: `show` the task. When a session has `takesReply: true` and its last
          answer asks something (a question, "shall I open the pull request?", which of two
          ways): answer it with `reply` only when the ticket, the pull request or the space's
-         conventions settle it and it is not one of the decisions below; otherwise `escalate`
-         with the question in a line. A session that just finished, asking nothing: nothing;
+         conventions settle it and it is not one of the decisions below. Otherwise leave it to
+         the user, whom the app has just told with the question: write in the log if you have
+         something to add (what you would answer, and why). `escalate` is refused there unless
+         something else happened since. A session that just finished, asking nothing: nothing;
        - `merged`: `show` the task. When other pull requests of it are open, what they still
          need (a review, a draft to finish, a version of the merged package to take) is what
          matters now: one `log` line saying what is left and in which order, when you can tell

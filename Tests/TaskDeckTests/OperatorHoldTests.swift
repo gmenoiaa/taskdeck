@@ -39,11 +39,21 @@ final class OperatorHoldTests: XCTestCase {
     }
 
     func testAPermissionOrAChoiceIsNotEscalated() {
-        XCTAssertNotNil(OperatorHold.escalationRefused(asks: true, lastNews: .sessionAsks, sessionNotices: true))
-        XCTAssertNil(OperatorHold.escalationRefused(asks: false, lastNews: .sessionAsks, sessionNotices: true))
+        XCTAssertNotNil(OperatorHold.escalationRefused(told: .choice, lastNews: .sessionAsks, sessionNotices: true))
+        XCTAssertNil(OperatorHold.escalationRefused(told: nil, lastNews: .sessionAsks, sessionNotices: true))
         // Something else happened since, or nobody told the user.
-        XCTAssertNil(OperatorHold.escalationRefused(asks: true, lastNews: .checksFailed, sessionNotices: true))
-        XCTAssertNil(OperatorHold.escalationRefused(asks: true, lastNews: .sessionAsks, sessionNotices: false))
+        XCTAssertNil(OperatorHold.escalationRefused(told: .choice, lastNews: .checksFailed, sessionNotices: true))
+        XCTAssertNil(OperatorHold.escalationRefused(told: .choice, lastNews: .sessionAsks, sessionNotices: false))
+    }
+
+    func testAStopTheBannerToldIsNotEscalatedAgain() {
+        XCTAssertNotNil(OperatorHold.escalationRefused(told: .words, lastNews: .sessionStopped, sessionNotices: true))
+        // No banner with the session's words went out, or it is still held for the operator.
+        XCTAssertNil(OperatorHold.escalationRefused(told: nil, lastNews: .sessionStopped, sessionNotices: true))
+        // Something else happened since (the user answered the operator, a check failed).
+        XCTAssertNil(OperatorHold.escalationRefused(told: .words, lastNews: .userSays, sessionNotices: true))
+        XCTAssertNil(OperatorHold.escalationRefused(told: .words, lastNews: .checksFailed, sessionNotices: true))
+        XCTAssertNil(OperatorHold.escalationRefused(told: .words, lastNews: .sessionStopped, sessionNotices: false))
     }
 
     func testNoticesSavedBeforeStillLoad() throws {

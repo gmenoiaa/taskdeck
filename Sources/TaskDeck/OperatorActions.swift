@@ -461,7 +461,7 @@ extension AppStore {
         let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure("Say what the user should look at.") }
         if let task, let refused = OperatorHold.escalationRefused(
-            asks: sessions(of: task).contains { status(of: $0).map { $0.kind == .yourTurn && $0.ask != nil } ?? false },
+            told: toldOfSession(task),
             lastNews: operatorEvents.events.last { $0.task?.id == task.id }?.kind, sessionNotices: notify.sessions) {
             return .failure(refused)
         }
